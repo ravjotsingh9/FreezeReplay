@@ -1,0 +1,114 @@
+"""Turn a run JSON tree into a frozen run."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from freezereplay.files import InputError, read_json
+from freezereplay.path import CALL_LISTS, LLM, call_kind, freeze_path, path_roots, walk_calls
+from freezereplay.record import DEFAULT_OUT, decode_attribute
+from freezereplay.record import SCHEMA_VERSION as RUN_SCHEMA
+from freezereplay.redact import Redactor, Rules, write_checked
+from freezereplay.tokens import OPERATIONS
+
+FROZEN_SCHEMA = "freezereplay.frozen.v1"
+DEFAULT_FROZEN_DIR = Path("frozen")
+
+
+def frozen_path_for(task_id: str, directory: Path | None = None) -> Path:
+    """Where a task's frozen run belongs. The task id may name a subfolder, but may not leave the folder."""
+    name = Path(f"{task_id}.json")
+    if name.anchor or ".." in name.parts:
+        raise InputError(f"the task id {task_id!r} points outside the folder for frozen runs")
+    return Path(directory or DEFAULT_FROZEN_DIR) / name
+
+
+def load_run(path: Path) -> dict[str, Any]:
+    payload = read_json(path)
+    version = payload.get("schema_version")
+    if version != RUN_SCHEMA:
+        raise InputError(f"{path}: expected {RUN_SCHEMA}, got {version!r}")
+    return payload
+
+
+def extract_frozen_run(run: dict[str, Any]) -> dict[str, Any]:
+    task = run.get("task")
+    task_id = task.get("id") if isinstance(task, dict) else None
+    if not task_id:
+        raise InputError("the run has no task id")
+    llm_calls: list[dict[str, Any]] = []
+    tool_calls: list[dict[str, Any]] = []
+    roots = path_roots((run.get("trace") or {}).get("roots") or [])
+
+    for span in walk_calls(roots):
+        attrs = span["attributes"]
+        if call_kind(span) == LLM:
+            llm_calls.append(
+                {
+                    "index": len(llm_calls),
+                    "model": attrs.get("gen_ai.request.model"),
+                    "input_messages": decode_attribute(span, "gen_ai.input.messages"),
+                    "output_messages": decode_attribute(span, "gen_ai.output.messages"),
+                    "usage": {
+                        "input_tokens": attrs.get("gen_ai.usage.input_tokens"),
+                        "output_tokens": attrs.get("gen_ai.usage.output_tokens"),
+                    },
+                }
+            )
+        else:
+            tool_calls.append(
+                {
+                    "index": len(tool_calls),
+                    "name": attrs.get("gen_ai.tool.name"),
+                    "arguments": decode_attribute(span, "gen_ai.tool.call.arguments"),
+                    "result": decode_attribute(span, "gen_ai.tool.call.result"),
+                    **({"error": span["error"]} if span.get("error") is not None else {}),
+                }
+            )
+
+    frozen = {
+        "schema_version": FROZEN_SCHEMA,
+        "task_id": task_id,
+        "task": task,
+        "final_answer": run.get("final_answer"),
+        "llm_calls": llm_calls,
+        "tool_calls": tool_calls,
+        "trace": {"roots": freeze_path(roots)},
+    }
+    _require_calls(frozen)
+    return frozen
+
+
+def _require_calls(frozen: dict[str, Any]) -> None:
+    """Refuse a recording with no calls. A check against it would test nothing."""
+    if not any(frozen.get(field) for field in CALL_LISTS.values()):
+        raise InputError(
+            "the recording has no model or tool calls. FreezeReplay needs spans with "
+            f"gen_ai.operation.name set to {' or '.join(OPERATIONS)}"
+        )
+
+
+def load_recording(path: Path) -> dict[str, Any]:
+    """Load a frozen run, or freeze a run into one without rewriting the source."""
+    payload = read_json(path)
+    version = payload.get("schema_version")
+    if version == RUN_SCHEMA:
+        return extract_frozen_run(payload)
+    if version == FROZEN_SCHEMA:
+        _require_calls(payload)
+        return payload
+    raise InputError(f"{path}: expected {FROZEN_SCHEMA} or {RUN_SCHEMA}, got {version!r}")
+
+
+def write_frozen_run(
+    run_path: Path = DEFAULT_OUT,
+    out_dir: Path | None = None,
+    rules: Rules | None = None,
+    out_path: Path | None = None,
+) -> Path:
+    """Freeze a run after applying the current redaction rules."""
+    redactor = Redactor(rules)
+    frozen = extract_frozen_run(redactor.redact_run(load_run(run_path)))
+    path = Path(out_path) if out_path is not None else frozen_path_for(frozen["task_id"], out_dir)
+    return write_checked(path, frozen, redactor.rules)

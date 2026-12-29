@@ -1,0 +1,2 @@
+# Versions live in pyproject.toml, so this file cannot disagree with the package.
+-e .[dev]

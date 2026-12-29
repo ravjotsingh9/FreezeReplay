@@ -1,0 +1,4 @@
+schema_version: freezereplay.agent.v1
+task_id: pool-exhaustion
+entry_point: agent.py
+callable: run_agent

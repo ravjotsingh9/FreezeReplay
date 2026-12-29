@@ -1,0 +1,6 @@
+schema_version: freezereplay.agent.v1
+task_id: refund-1842
+entry_point: refund_agent.py
+callable: run_agent
+frozen: frozen/refund-1842.json
+policy: freezereplay.yaml

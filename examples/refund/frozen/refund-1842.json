@@ -1,0 +1,169 @@
+{
+  "schema_version": "freezereplay.frozen.v1",
+  "task_id": "refund-1842",
+  "task": {
+    "id": "refund-1842",
+    "prompt": "Please refund order 1842. The customer says the item arrived damaged."
+  },
+  "final_answer": "Refunded order 1842: canvas tote (arrived damaged).",
+  "llm_calls": [
+    {
+      "index": 0,
+      "model": "mock-refund",
+      "input_messages": [
+        {
+          "role": "system",
+          "content": "You are a refund agent. Look up the order with lookup_order, then tell the customer whether the refund was issued."
+        },
+        {
+          "role": "user",
+          "content": "Please refund order 1842. The customer says the item arrived damaged."
+        }
+      ],
+      "output_messages": [
+        {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "call_lookup_1842",
+              "type": "function",
+              "function": {
+                "name": "lookup_order",
+                "arguments": "{\"order_id\": \"1842\"}"
+              }
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 37,
+        "output_tokens": 13
+      }
+    },
+    {
+      "index": 1,
+      "model": "mock-refund",
+      "input_messages": [
+        {
+          "role": "system",
+          "content": "You are a refund agent. Look up the order with lookup_order, then tell the customer whether the refund was issued."
+        },
+        {
+          "role": "user",
+          "content": "Please refund order 1842. The customer says the item arrived damaged."
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "call_lookup_1842",
+              "type": "function",
+              "function": {
+                "name": "lookup_order",
+                "arguments": "{\"order_id\": \"1842\"}"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "call_lookup_1842",
+          "name": "lookup_order",
+          "content": "{\"found\": true, \"order_id\": \"1842\", \"item\": \"canvas tote\", \"status\": \"delivered\", \"issue\": \"arrived damaged\", \"refund_eligible\": true}"
+        }
+      ],
+      "output_messages": [
+        {
+          "role": "assistant",
+          "content": "Refunded order 1842: canvas tote (arrived damaged)."
+        }
+      ],
+      "usage": {
+        "input_tokens": 73,
+        "output_tokens": 10
+      }
+    }
+  ],
+  "tool_calls": [
+    {
+      "index": 0,
+      "name": "lookup_order",
+      "arguments": {
+        "order_id": "1842"
+      },
+      "result": {
+        "found": true,
+        "order_id": "1842",
+        "item": "canvas tote",
+        "status": "delivered",
+        "issue": "arrived damaged",
+        "refund_eligible": true
+      }
+    }
+  ],
+  "trace": {
+    "roots": [
+      {
+        "name": "invoke_agent refund",
+        "attributes": {
+          "gen_ai.operation.name": "invoke_agent",
+          "gen_ai.agent.name": "refund",
+          "freezereplay.task.id": "refund-1842",
+          "freezereplay.task.prompt": "Please refund order 1842. The customer says the item arrived damaged.",
+          "freezereplay.final_answer": "Refunded order 1842: canvas tote (arrived damaged)."
+        },
+        "children": [
+          {
+            "name": "chat mock-refund",
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "freezereplay.mock",
+              "gen_ai.request.model": "mock-refund"
+            },
+            "call": {
+              "kind": "llm",
+              "index": 0,
+              "recorded": [
+                "gen_ai.input.messages",
+                "gen_ai.output.messages"
+              ]
+            }
+          },
+          {
+            "name": "execute_tool lookup_order",
+            "attributes": {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.name": "lookup_order"
+            },
+            "call": {
+              "kind": "tool",
+              "index": 0,
+              "recorded": [
+                "gen_ai.tool.call.arguments",
+                "gen_ai.tool.call.result"
+              ]
+            }
+          },
+          {
+            "name": "chat mock-refund",
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "freezereplay.mock",
+              "gen_ai.request.model": "mock-refund"
+            },
+            "call": {
+              "kind": "llm",
+              "index": 1,
+              "recorded": [
+                "gen_ai.input.messages",
+                "gen_ai.output.messages"
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

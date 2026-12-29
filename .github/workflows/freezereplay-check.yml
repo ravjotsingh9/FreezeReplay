@@ -1,0 +1,87 @@
+name: FreezeReplay check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  freezereplay-check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.15"
+    env:
+      # Keep the checkout off sys.path on Python 3.11+.
+      PYTHONSAFEPATH: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "${{ matrix.python-version }}"
+
+      - name: Install the package and dev tools
+        run: pip install ".[dev]"
+
+      - name: Check that freezereplay is the installed package
+        working-directory: /tmp
+        run: |
+          python - <<'PY'
+          import sysconfig
+          from pathlib import Path
+
+          import freezereplay
+
+          found = Path(freezereplay.__file__).resolve()
+          print(found)
+          if Path(sysconfig.get_path("purelib")).resolve() not in found.parents:
+              raise SystemExit("freezereplay was not imported from site-packages")
+          PY
+
+      - name: Run ruff
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Run test suite
+        # Clear the pythonpath from pyproject.toml and put the checkout last on sys.path,
+        # so tests.helpers is found but freezereplay still comes from site-packages.
+        run: pytest -q -o pythonpath= --import-mode=append
+
+      - name: Run freezereplay check
+        # `shell: bash` turns on pipefail, so a failing check is not hidden by tee.
+        shell: bash
+        run: |
+          status=0
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          freezereplay check --agent-config examples/refund/freezereplay.agent.yaml --out /tmp/freezereplay-check-replay.json 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Verify sdist
+        if: matrix.python-version == '3.12'
+        shell: bash
+        run: |
+          python -m pip install build
+          python -m build --sdist --outdir dist
+          rm -rf /tmp/sdist-test
+          mkdir -p /tmp/sdist-test
+          tar -xzf dist/freezereplay-*.tar.gz -C /tmp/sdist-test
+          cd /tmp/sdist-test/freezereplay-*
+          pytest -q -o pythonpath= --import-mode=append
+          freezereplay check --agent-config examples/refund/freezereplay.agent.yaml --out /tmp/sdist-replay.json

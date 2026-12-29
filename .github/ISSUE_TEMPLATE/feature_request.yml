@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an improvement or new capability for FreezeReplay
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What problem are you trying to solve, or what is currently difficult?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, CLI option, or API change you would like.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional description of any workarounds or alternative designs you considered.

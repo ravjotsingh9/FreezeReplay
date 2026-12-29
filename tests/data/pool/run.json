@@ -1,0 +1,213 @@
+{
+  "schema_version": "freezereplay.run.v1",
+  "task": {
+    "id": "pool-exhaustion",
+    "prompt": "Checkout is slow."
+  },
+  "final_answer": "The database connection pool is exhausted.",
+  "token_totals": {
+    "input_tokens": 120,
+    "output_tokens": 24,
+    "total_tokens": 144
+  },
+  "trace": {
+    "trace_id": "e8c944dc04bedd45026873a55ad223d0",
+    "roots": [
+      {
+        "name": "invoke_agent pool",
+        "span_id": "8106a11b641fbe75",
+        "parent_span_id": null,
+        "kind": "INTERNAL",
+        "start_time_unix_nano": 1798057006473858000,
+        "end_time_unix_nano": 1798057006474379000,
+        "duration_ms": 0.521,
+        "status": "UNSET",
+        "attributes": {
+          "gen_ai.operation.name": "invoke_agent",
+          "gen_ai.agent.name": "pool",
+          "gen_ai.provider.name": "example-provider",
+          "freezereplay.task.id": "pool-exhaustion",
+          "freezereplay.task.prompt": "Checkout is slow.",
+          "freezereplay.final_answer": "The database connection pool is exhausted."
+        },
+        "attribute_encodings": {},
+        "children": [
+          {
+            "name": "phase evidence",
+            "span_id": "58dc635bbb5c7f4d",
+            "parent_span_id": "8106a11b641fbe75",
+            "kind": "INTERNAL",
+            "start_time_unix_nano": 1798057006473888000,
+            "end_time_unix_nano": 1798057006473939000,
+            "duration_ms": 0.051,
+            "status": "UNSET",
+            "attributes": {},
+            "attribute_encodings": {},
+            "children": [
+              {
+                "name": "execute_tool get_alert",
+                "span_id": "de6c59998f050006",
+                "parent_span_id": "58dc635bbb5c7f4d",
+                "kind": "INTERNAL",
+                "start_time_unix_nano": 1798057006473904000,
+                "end_time_unix_nano": 1798057006473929000,
+                "duration_ms": 0.025,
+                "status": "UNSET",
+                "attributes": {
+                  "gen_ai.operation.name": "execute_tool",
+                  "gen_ai.tool.name": "get_alert",
+                  "gen_ai.tool.call.id": "early_1",
+                  "gen_ai.tool.call.arguments": "{\"service\": \"checkout\"}",
+                  "gen_ai.tool.call.result": "{\"service\": \"checkout\", \"alert\": \"p95 latency\", \"id\": \"5f0c8a52-6c1e-4b57-9a53-0d9d6f4f2f11\"}"
+                },
+                "attribute_encodings": {
+                  "gen_ai.tool.call.arguments": "json",
+                  "gen_ai.tool.call.result": "json"
+                },
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "phase investigate",
+            "span_id": "580aaf58a3360696",
+            "parent_span_id": "8106a11b641fbe75",
+            "kind": "INTERNAL",
+            "start_time_unix_nano": 1798057006473957000,
+            "end_time_unix_nano": 1798057006474372000,
+            "duration_ms": 0.415,
+            "status": "UNSET",
+            "attributes": {},
+            "attribute_encodings": {},
+            "children": [
+              {
+                "name": "chat example-small",
+                "span_id": "273a5992ec2eedd7",
+                "parent_span_id": "580aaf58a3360696",
+                "kind": "INTERNAL",
+                "start_time_unix_nano": 1798057006473969000,
+                "end_time_unix_nano": 1798057006473988000,
+                "duration_ms": 0.019,
+                "status": "UNSET",
+                "attributes": {
+                  "gen_ai.operation.name": "chat",
+                  "gen_ai.provider.name": "example-provider",
+                  "gen_ai.request.model": "example-small",
+                  "gen_ai.input.messages": "[{\"role\": \"system\", \"content\": \"You investigate incidents. Name the cause.\"}, {\"role\": \"user\", \"content\": \"Checkout is slow. {'service': 'checkout', 'alert': 'p95 latency', 'id': '5f0c8a52-6c1e-4b57-9a53-0d9d6f4f2f11'}\"}]",
+                  "gen_ai.output.messages": "[{\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_1\", \"name\": \"query_metrics\", \"arguments\": {\"metric\": \"db_pool_in_use\"}}, {\"id\": \"call_2\", \"name\": \"search_logs\", \"arguments\": {\"text\": \"timeout\"}}]}]",
+                  "gen_ai.usage.input_tokens": 40,
+                  "gen_ai.usage.output_tokens": 12
+                },
+                "attribute_encodings": {
+                  "gen_ai.input.messages": "json",
+                  "gen_ai.output.messages": "json"
+                },
+                "children": []
+              },
+              {
+                "name": "execute_tool query_metrics",
+                "span_id": "b0fa48f04a4c51b3",
+                "parent_span_id": "580aaf58a3360696",
+                "kind": "INTERNAL",
+                "start_time_unix_nano": 1798057006474048000,
+                "end_time_unix_nano": 1798057006474285000,
+                "duration_ms": 0.237,
+                "status": "UNSET",
+                "attributes": {
+                  "gen_ai.operation.name": "execute_tool",
+                  "gen_ai.tool.name": "query_metrics",
+                  "gen_ai.tool.call.id": "call_1",
+                  "gen_ai.tool.call.arguments": "{\"metric\": \"db_pool_in_use\"}",
+                  "gen_ai.tool.call.result": "{\"in_use\": 20, \"limit\": 20, \"duration_ms\": 7}"
+                },
+                "attribute_encodings": {
+                  "gen_ai.tool.call.arguments": "json",
+                  "gen_ai.tool.call.result": "json"
+                },
+                "children": [
+                  {
+                    "name": "GET /query_metrics",
+                    "span_id": "5582feff7e4397a0",
+                    "parent_span_id": "b0fa48f04a4c51b3",
+                    "kind": "INTERNAL",
+                    "start_time_unix_nano": 1798057006474089000,
+                    "end_time_unix_nano": 1798057006474273000,
+                    "duration_ms": 0.184,
+                    "status": "UNSET",
+                    "attributes": {
+                      "http.response.status_code": 200
+                    },
+                    "attribute_encodings": {},
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "execute_tool search_logs",
+                "span_id": "729812a7813e596d",
+                "parent_span_id": "580aaf58a3360696",
+                "kind": "INTERNAL",
+                "start_time_unix_nano": 1798057006474173000,
+                "end_time_unix_nano": 1798057006474250000,
+                "duration_ms": 0.077,
+                "status": "UNSET",
+                "attributes": {
+                  "gen_ai.operation.name": "execute_tool",
+                  "gen_ai.tool.name": "search_logs",
+                  "gen_ai.tool.call.id": "call_2",
+                  "gen_ai.tool.call.arguments": "{\"text\": \"timeout\"}",
+                  "gen_ai.tool.call.result": "[\"timeout waiting for a connection\"]"
+                },
+                "attribute_encodings": {
+                  "gen_ai.tool.call.arguments": "json",
+                  "gen_ai.tool.call.result": "text"
+                },
+                "children": [
+                  {
+                    "name": "GET /search_logs",
+                    "span_id": "75e05ed94135783c",
+                    "parent_span_id": "729812a7813e596d",
+                    "kind": "INTERNAL",
+                    "start_time_unix_nano": 1798057006474228000,
+                    "end_time_unix_nano": 1798057006474240000,
+                    "duration_ms": 0.012,
+                    "status": "UNSET",
+                    "attributes": {
+                      "http.response.status_code": 200
+                    },
+                    "attribute_encodings": {},
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "chat example-large",
+                "span_id": "0edf9d9815e48d89",
+                "parent_span_id": "580aaf58a3360696",
+                "kind": "INTERNAL",
+                "start_time_unix_nano": 1798057006474332000,
+                "end_time_unix_nano": 1798057006474363000,
+                "duration_ms": 0.031,
+                "status": "UNSET",
+                "attributes": {
+                  "gen_ai.operation.name": "chat",
+                  "gen_ai.provider.name": "example-provider",
+                  "gen_ai.request.model": "example-large",
+                  "gen_ai.input.messages": "[{\"role\": \"system\", \"content\": \"You investigate incidents. Name the cause.\"}, {\"role\": \"user\", \"content\": \"Checkout is slow. {'service': 'checkout', 'alert': 'p95 latency', 'id': '5f0c8a52-6c1e-4b57-9a53-0d9d6f4f2f11'}\"}, {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"call_1\", \"name\": \"query_metrics\", \"arguments\": {\"metric\": \"db_pool_in_use\"}}, {\"id\": \"call_2\", \"name\": \"search_logs\", \"arguments\": {\"text\": \"timeout\"}}]}, {\"role\": \"tool\", \"tool_call_id\": \"call_1\", \"content\": {\"in_use\": 20, \"limit\": 20, \"duration_ms\": 7}}, {\"role\": \"tool\", \"tool_call_id\": \"call_2\", \"content\": \"[\\\"timeout waiting for a connection\\\"]\"}]",
+                  "gen_ai.output.messages": "[{\"role\": \"assistant\", \"content\": \"The database connection pool is exhausted.\", \"tool_calls\": []}]",
+                  "gen_ai.usage.input_tokens": 80,
+                  "gen_ai.usage.output_tokens": 12
+                },
+                "attribute_encodings": {
+                  "gen_ai.input.messages": "json",
+                  "gen_ai.output.messages": "json"
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

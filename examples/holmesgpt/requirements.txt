@@ -1,0 +1,3 @@
+# Requires Python >=3.11,<3.14 (HolmesGPT constraint)
+# Pinned tightly because adapter.py hooks HolmesGPT's _directly_invoke_tool_call and concurrent internals.
+holmesgpt==0.50.0

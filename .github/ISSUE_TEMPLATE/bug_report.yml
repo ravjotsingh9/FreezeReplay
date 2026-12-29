@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a bug in FreezeReplay
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! **Do not paste real secrets, API keys, credentials, or unredacted recordings.** Use minimal fake or redacted examples.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the commands and a minimal redacted example to reproduce the issue.
+      placeholder: |
+        1. Run `freezereplay ...`
+        2. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: freezereplay_version
+    attributes:
+      label: FreezeReplay version
+      description: Version (for example `0.1.0`) or commit SHA.
+    validations:
+      required: true
+  - type: input
+    id: python_version
+    attributes:
+      label: Python version
+      description: Output of `python --version` (and OS, if relevant).
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output
+      description: Optional redacted error output or traceback.
+      render: text
