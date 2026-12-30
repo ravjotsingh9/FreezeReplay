@@ -38,7 +38,12 @@ def recorded() -> Iterator[dict[str, Any]]:
     try:
         python(EXAMPLE / "incident.py", "start", "--timeout", "180")
         with gemini_stand_in() as address:
-            python(EXAMPLE / "holmes_agent.py", GEMINI_API_KEY="key-for-the-stand-in", HOLMES_API_BASE=address)
+            python(
+                EXAMPLE / "holmes_agent.py",
+                GEMINI_API_KEY="key-for-the-stand-in",
+                HOLMES_API_BASE=address,
+                HOLMES_MAX_RPM="0",
+            )
         python("-m", "freezereplay", "freeze", "--run", LIVE, "--out", FROZEN)
         python(EXAMPLE / "check_recording.py", LIVE, FROZEN, "--kubeconfig", KUBECONFIG)
     finally:

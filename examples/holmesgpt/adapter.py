@@ -130,6 +130,15 @@ def _default_api_key(provider: str, model: str) -> str:
     return _PLACEHOLDER_KEY
 
 
+def take_api_keys(provider: str, model: str) -> str:
+    """The key for the provider. Removes all provider keys from the environment, which the tools of the agent inherit."""
+    key = _default_api_key(provider, model)
+    for names in _PROVIDER_KEY_ENV.values():
+        for name in names:
+            os.environ.pop(name, None)
+    return key
+
+
 def _to_plain(value: Any) -> Any:
     """Convert Pydantic / nested Python objects into plain JSON-serializable values."""
     if value is None or isinstance(value, (bool, int, float, str)):
@@ -256,7 +265,8 @@ class FreezeReplayToolCallingLLM(ToolCallingLLM):
                         session_approved_prefixes=session_approved_prefixes,
                         request_context=request_context,
                     )
-                    serialized = result.model_dump(mode="json", exclude={"elapsed_seconds"})
+                    # HolmesGPT does not show the model the invocation, which is the whole script of a tool.
+                    serialized = result.model_dump(mode="json", exclude={"elapsed_seconds", "invocation"})
                     span.set_attribute("gen_ai.tool.call.result", attr_value(serialized))
                     return result
         finally:

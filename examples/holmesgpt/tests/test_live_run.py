@@ -33,7 +33,7 @@ def test_a_live_run_records_what_the_tools_read(
     kubeconfig.parent.mkdir()
     kubeconfig.write_text("{}")
     with gemini_stand_in() as address:
-        result = run(example / "holmes_agent.py", GEMINI_API_KEY=KEY, HOLMES_API_BASE=address)
+        result = run(example / "holmes_agent.py", GEMINI_API_KEY=KEY, HOLMES_API_BASE=address, HOLMES_MAX_RPM="0")
     assert result.returncode == 0, result.stderr
     assert "ran out of memory" in result.stdout
     assert "loaded 10 of 20 products" in result.stdout

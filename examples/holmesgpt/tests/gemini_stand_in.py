@@ -28,7 +28,8 @@ def _args(**args: str) -> dict[str, str]:
 
 def answer(request: dict[str, Any]) -> list[dict[str, Any]]:
     """The parts of the next model message."""
-    seen = json.dumps([part for turn in request["contents"] for part in turn["parts"] if "functionResponse" in part])
+    # LiteLLM writes this field in snake case, which the Gemini API also takes.
+    seen = json.dumps([part for turn in request["contents"] for part in turn["parts"] if "function_response" in part])
     if seen == "[]":
         return [_query("pods", PODS), _query("events", EVENTS)]
     killed = re.search(r"(checkout-api-[a-z0-9-]+) OOMKilled", seen)

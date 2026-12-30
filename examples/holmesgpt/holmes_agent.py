@@ -8,11 +8,16 @@ from pathlib import Path
 # Avoid outbound HTTP lookups for LiteLLM's pricing map during offline replay.
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
-from adapter import FreezeReplayLLM, FreezeReplayToolCallingLLM
+from adapter import FreezeReplayLLM, FreezeReplayToolCallingLLM, take_api_keys
+from holmes.core.tools import Toolset, ToolsetStatusEnum
 from holmes.core.tools_utils.tool_executor import ToolExecutor
-from sre_tools import build_sre_toolset
+from holmes.plugins.toolsets import THIS_DIR as HOLMESGPT_TOOLSETS
+from holmes.plugins.toolsets import load_toolsets_from_file
+from holmes.plugins.toolsets.kubernetes_logs import KubernetesLogsToolset
+from incident import KUBECONFIG
 
 import freezereplay
+from freezereplay.replay import active_session
 
 TASK = {
     "id": "k8s-checkout-oom",
@@ -29,20 +34,43 @@ MAX_RPM: int | None = _raw_max_rpm if _raw_max_rpm > 0 else None
 # Fixed prompt (no wall-clock timestamps) so replay remains deterministic across days.
 SYSTEM_PROMPT = (
     "You are HolmesGPT, an SRE incident investigation agent. "
-    "Use the available tools to check pod status, container logs, and recent deployments "
-    "before stating your root cause analysis and remediation steps. "
-    "Call get_pod_status, get_pod_logs, and get_recent_deployments in parallel when you already know the namespace and service."
+    "Use your tools to find the root cause in the cluster. Do not guess, and do not stop at the first symptom: "
+    "find out what changed and why it fails. "
+    "Then state the root cause, the evidence for it, and how to fix it."
 )
 
+# HolmesGPT's tools run shell commands that the model writes a part of, so they must not find a key.
+API_KEY = take_api_keys(PROVIDER, MODEL)
 LIVE_RUN_OUT = Path(__file__).resolve().parent / "runs" / "live.json"
 
 
+def kubernetes_toolsets() -> list[Toolset]:
+    """HolmesGPT's own ``kubernetes/core`` and ``kubernetes/logs`` toolsets. They only read."""
+    built_in = load_toolsets_from_file(os.path.join(HOLMESGPT_TOOLSETS, "kubernetes.yaml"))
+    toolsets = [toolset for toolset in built_in if toolset.name == "kubernetes/core"] + [KubernetesLogsToolset()]
+    for toolset in toolsets:
+        if active_session() is None:
+            toolset.check_prerequisites(silent=True)
+            if toolset.status != ToolsetStatusEnum.ENABLED:
+                raise RuntimeError(f"HolmesGPT cannot use {toolset.name}: {toolset.error}")
+        else:
+            # A check never runs the tools, so it does not need kubectl.
+            toolset.status = ToolsetStatusEnum.ENABLED
+    return toolsets
+
+
 def build_agent() -> FreezeReplayToolCallingLLM:
-    llm = FreezeReplayLLM(model=MODEL, provider=PROVIDER, max_requests_per_minute=MAX_RPM)
-    tool_executor = ToolExecutor([build_sre_toolset()])
+    llm = FreezeReplayLLM(
+        model=MODEL,
+        provider=PROVIDER,
+        api_key=API_KEY,
+        api_base=os.environ.get("HOLMES_API_BASE"),
+        max_requests_per_minute=MAX_RPM,
+    )
+    tool_executor = ToolExecutor(kubernetes_toolsets())
     return FreezeReplayToolCallingLLM(
         tool_executor=tool_executor,
-        max_steps=8,
+        max_steps=15,
         llm=llm,
         tool_results_dir=None,
     )
@@ -61,6 +89,10 @@ def run_agent(task: dict) -> str:
 
 
 if __name__ == "__main__":
+    if not KUBECONFIG.exists():
+        raise SystemExit("There is no temporary cluster. Run `python incident.py start` first.")
+    # The tools of a live run can reach only the temporary cluster.
+    os.environ["KUBECONFIG"] = str(KUBECONFIG)
     with freezereplay.record_run() as exporter:
         answer = run_agent(TASK)
     out_path = freezereplay.write_run(exporter.spans, TASK, answer, LIVE_RUN_OUT)
