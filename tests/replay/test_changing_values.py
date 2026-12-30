@@ -6,6 +6,7 @@ Each test records an agent, and checks it on "another day". The model clients ar
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from openai import OpenAI
 import freezereplay
 from freezereplay.cli import main
 from freezereplay.record import attr_value
+from freezereplay.redact.rules import Rules
 from freezereplay.replay import active_session
 from tests.adapters.test_litellm import MODEL as GEMINI_MODEL
 from tests.adapters.test_litellm import Gemini, reply
@@ -177,6 +179,9 @@ SAME = [
     pytest.param(["date"], ONE_DAY, NEXT_DAY, 1, id="whole text"),
     pytest.param(["date"], f"It is {ONE_DAY}.", f"It is {NEXT_DAY}.", 1, id="end of a sentence"),
     pytest.param(["date"], f"report-{ONE_DAY}.csv", f"report-{NEXT_DAY}.csv", 1, id="file name"),
+    pytest.param(["date"], f"report_{ONE_DAY}_1.csv", f"report_{NEXT_DAY}_1.csv", 1, id="date between underscores"),
+    pytest.param(["date", "time"], f"{ONE_DAY}_10:00", f"{NEXT_DAY}_11:30", 2, id="date-time with an underscore"),
+    pytest.param(["uuid"], f"run_{ID_1}_a", f"run_{ID_2}_a", 1, id="uuid between underscores"),
     pytest.param(["date"], f"今日は{ONE_DAY}です", f"今日は{NEXT_DAY}です", 1, id="no spaces"),
     pytest.param(["date"], f"{ONE_DAY}T10:00:00Z", f"{NEXT_DAY}T10:00:00Z", 1, id="only the date of a date-time"),
     pytest.param(["time"], f"{ONE_DAY}T10:00:00Z", f"{ONE_DAY}T11:30:12Z", 1, id="only the time of a date-time"),
@@ -213,6 +218,23 @@ SAME = [
         1,
         id="JSON text in JSON text",
     ),
+    pytest.param(
+        ["date"],
+        json.dumps({"a": f'say "{ONE_DAY}": ok'}),
+        json.dumps({"a": f'say "{NEXT_DAY}": ok'}),
+        1,
+        id="quotes and a colon in JSON text",
+    ),
+    pytest.param(
+        ["date"],
+        json.dumps({"é\n😀": json.dumps({"😀 é\n": f"é 😀\n{ONE_DAY}"})}),
+        json.dumps({"é\n😀": json.dumps({"😀 é\n": f"é 😀\n{NEXT_DAY}"})}),
+        1,
+        id="escapes in JSON text",
+    ),
+    pytest.param(
+        ["date"], json.dumps(json.dumps({"a": ONE_DAY})), json.dumps(json.dumps({"a": NEXT_DAY})), 1, id="encoded twice"
+    ),
 ]
 
 
@@ -239,6 +261,11 @@ DIFFERENT = [
     pytest.param(["date"], f"{ONE_DAY}-45", f"{NEXT_DAY}-45", id="number that goes on"),
     pytest.param(["date"], f"45-{ONE_DAY}", f"45-{NEXT_DAY}", id="number that starts earlier"),
     pytest.param(["date"], f"x{ONE_DAY}", f"x{NEXT_DAY}", id="word before a date"),
+    pytest.param(["date"], f"x_1{ONE_DAY}", f"x_1{NEXT_DAY}", id="underscore and a digit before a date"),
+    pytest.param(["date"], f"{ONE_DAY}1_x", f"{NEXT_DAY}1_x", id="digit and an underscore after a date"),
+    pytest.param(["time"], "a_110:22", "a_110:23", id="underscore and a digit before a time"),
+    pytest.param(["uuid"], f"run_{ID_1}0", f"run_{ID_2}0", id="underscore before something longer than a uuid"),
+    pytest.param(["uuid"], f"run_a{ID_1}", f"run_a{ID_2}", id="underscore and a letter before a uuid"),
     pytest.param(["time"], "10:22:33:44:55:66", "11:22:33:44:55:66", id="network address"),
     pytest.param(["time"], "aa:bb:cc:dd:10:22", "aa:bb:cc:dd:10:23", id="end of a network address"),
     pytest.param(["time"], "10:00:00,5", "10:00:01,6", id="number after a time"),
@@ -265,6 +292,24 @@ DIFFERENT = [
         json.dumps({"note": json.dumps({ONE_DAY: 5})}),
         json.dumps({"note": json.dumps({NEXT_DAY: 5})}),
         id="name in JSON text in JSON text",
+    ),
+    pytest.param(
+        ["date"], json.dumps({f'{ONE_DAY} "x"': 5}), json.dumps({f'{NEXT_DAY} "x"': 5}), id="name with a quote in it"
+    ),
+    pytest.param(
+        ["date"], json.dumps(json.dumps({ONE_DAY: 5})), json.dumps(json.dumps({NEXT_DAY: 5})), id="name, encoded twice"
+    ),
+    pytest.param(
+        ["date"],
+        json.dumps({"a": json.dumps({"é\n" * 20: 1, ONE_DAY: 5}, ensure_ascii=False)}),
+        json.dumps({"a": json.dumps({"é\n" * 20: 1, NEXT_DAY: 5}, ensure_ascii=False)}),
+        id="name after escapes in JSON text in JSON text",
+    ),
+    pytest.param(
+        ["date"],
+        json.dumps({"a": json.dumps({"😀" * 20: 1, ONE_DAY: 5}, ensure_ascii=False)}),
+        json.dumps({"a": json.dumps({"😀" * 20: 1, NEXT_DAY: 5}, ensure_ascii=False)}),
+        id="name after emojis in JSON text in JSON text",
     ),
     # Text that looks like something put in place of a date.
     pytest.param(["date"], ONE_DAY, "date", id="name of the rule"),
@@ -422,6 +467,16 @@ def test_a_change_in_a_span_of_the_agent_itself_fails(tmp_path: Path) -> None:
     assert failure["field_path"] == ["gen_ai.system_instructions"]
     assert failure["reference"] == f"Today is {ONE_DAY}. Be brief."
     assert failure["replay"] == f"Today is {ONE_DAY}. Be kind."
+
+
+def test_a_date_in_the_prompt_that_the_agent_span_holds(tmp_path: Path) -> None:
+    def agent(day: str, note: str = "") -> Agent:
+        inner = freezereplay.agent("reporter")(lambda task: save("x"))
+        return lambda task: inner({**task, "prompt": f"Report of {day}{note}"})
+
+    assert_passes(check(tmp_path, agent(ONE_DAY), agent(NEXT_DAY), "date"), changed=1)
+    [failure] = check(tmp_path, agent(ONE_DAY), agent(NEXT_DAY, " and more"), "date")["failures"]
+    assert failure["field_path"] == ["freezereplay.task.prompt"]
 
 
 def test_a_date_in_the_agent_name_is_compared(tmp_path: Path) -> None:
@@ -582,6 +637,65 @@ def test_parallel_steps_in_another_order_on_another_day(tmp_path: Path) -> None:
     assert_passes(freezereplay.check(frozen, agent=after, policy=rules), changed=2)
 
 
+def mark_parallel(frozen: Path) -> None:
+    """Mark the steps of a recording as parallel at each level."""
+
+    def mark(nodes: list[dict[str, Any]]) -> None:
+        for node in nodes:
+            node["parallel"] = 0
+            mark(node.get("children", []))
+
+    recorded = json.loads(frozen.read_text(encoding="utf-8"))
+    mark(recorded["trace"]["roots"])
+    frozen.write_text(json.dumps(recorded), encoding="utf-8")
+
+
+def test_equal_answers_still_go_to_the_exact_match(tmp_path: Path) -> None:
+    rules = policy(tmp_path, RUN_ID)
+    frozen = record(tmp_path, saves("run-1", "run-2"), rules)
+    mark_parallel(frozen)
+    assert_passes(freezereplay.check(frozen, agent=saves("run-2", "run-1"), policy=rules), changed=0)
+
+
+def test_parallel_calls_do_not_repeat_the_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    searched: Counter[str] = Counter()
+    search = Rules.changing_spans
+
+    def counted(self: Rules, text: str, *rest: Any) -> Any:
+        searched[text] += 1
+        return search(self, text, *rest)
+
+    monkeypatch.setattr(Rules, "changing_spans", counted)
+    rules = policy(tmp_path, "date")
+    frozen = record(tmp_path, saves(*(f"{ONE_DAY} {number}" for number in range(12))), rules)
+    mark_parallel(frozen)
+    after = saves(*(f"{NEXT_DAY} {number}" for number in range(12)))
+    assert_passes(freezereplay.check(frozen, agent=after, policy=rules), changed=1)
+    assert max(searched.values()) <= 2  # Once in the replay, and once in the comparison after it.
+
+
+def test_parallel_calls_inside_parallel_steps(tmp_path: Path) -> None:
+    def agent(*steps: tuple[str, ...]) -> Agent:
+        def run(task: dict[str, Any]) -> str:
+            for values in steps:
+                with Run().step("worker"):
+                    for value in values:
+                        save(value)
+            return "Done."
+
+        return run
+
+    rules = policy(tmp_path, "date")
+    frozen = record(
+        tmp_path,
+        agent(("a of 2026-12-01", "b of 2026-12-02"), ("a of 2026-12-03", "c of 2026-12-04")),
+        rules,
+    )
+    mark_parallel(frozen)
+    after = agent(("a of 2027-01-03", "c of 2027-01-04"), ("b of 2027-01-02", "a of 2027-01-01"))
+    assert_passes(freezereplay.check(frozen, agent=after, policy=rules), changed=4)
+
+
 # --- Redaction comes first ---
 
 
@@ -626,6 +740,40 @@ def test_a_secret_in_a_recording_that_was_not_redacted(secret: Callable[[str], A
     rules = policy(tmp_path, "uuid")
     assert freezereplay.check(frozen, agent=saves(secret(ID_1)), policy=rules)["verdict"] == "pass"
     assert missed_fields(freezereplay.check(frozen, agent=saves(secret(ID_2)), policy=rules))
+
+
+KEY = "sk-" + "a1B2" * 8
+ACCESS_KEY = "AKIA" + "Q7W2" * 4
+
+
+@pytest.mark.parametrize(
+    ("pattern", "before", "after"),
+    [
+        pytest.param(r"run-[0-9]+\s*", "run-1!", f"run-2 {KEY}", id="space after the value"),
+        pytest.param(r"\s*run-[0-9]+", "run-1", f"{ACCESS_KEY} run-2", id="space before the value"),
+        pytest.param(r"run-[0-9]+\W*", "run-1", f'run-2: "{KEY}"', id="quote after the value"),
+        pytest.param(r"run-[0-9]+( password=)?", "run-1", "run-2 password=hunter2hunter2", id="name of the secret"),
+        pytest.param(
+            r"run-[0-9]+\S*", "run-1", '{"password": ["hunter2hunter2"], "a": "run-2"}', id="end of the JSON text"
+        ),
+    ],
+)
+def test_a_replaced_value_does_not_change_what_is_redacted(
+    pattern: str, before: str, after: str, command: Any, tmp_path: Path
+) -> None:
+    secret = next(value for value in ("hunter2", KEY[3:], ACCESS_KEY) if value in after)
+    rules = f"changing_values:\n  - run-id: '{pattern}'\n"
+    out = tmp_path / "replay.json"
+
+    assert secret not in command([before], [after], "--out", str(out), rules=rules)
+    assert secret not in command([before], [after], "--json", "--out", str(out), rules=rules)
+    assert not out.exists()
+
+    path = tmp_path / "rules.yaml"
+    path.write_text(rules, encoding="utf-8")
+    verdict = freezereplay.check(record(tmp_path, answers(before), path), agent=answers(after), policy=path, out=out)
+    assert verdict["first_drift"]["kind"] == "changed_answer"
+    assert secret not in json.dumps(verdict) and secret not in out.read_text(encoding="utf-8")
 
 
 def test_a_redacted_value_and_a_date_in_one_text(tmp_path: Path) -> None:
@@ -731,6 +879,7 @@ def test_a_reference_run_from_another_day(tmp_path: Path) -> None:
     ("rules", "problem"),
     [
         ("[dat]", "changing_values has no rule called dat. Rules: date, time, uuid"),
+        ("['\\brun-[0-9]+\\b']", "To add a rule of your own, write `name: pattern`"),
         ("date", "changing_values must be a list"),
         ("[date, date]", "changing_values uses a name twice, or the name of a built-in rule"),
         ("[date, {date: x}]", "changing_values uses a name twice, or the name of a built-in rule"),

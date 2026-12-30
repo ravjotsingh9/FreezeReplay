@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Collection, Iterator
 from pathlib import Path
@@ -59,17 +60,23 @@ EMAIL_PATTERN = (
 BUILT_IN = (SECRET_FIELD, *CREDENTIALS, EMAIL)
 
 # What ``changing_values`` knows by name. A match is a whole value, not a part of a longer number or word.
+# Unlike in a secret, an underscore may stand next to it, as in ``report_2026-12-30.csv``.
+_VALUE_START = START.replace("0-9_]", "0-9]")
 CHANGING = {
-    "date": START + r"(?<![0-9][-.])[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])"
-    r"(?:(?=T[0-9]{2}:)|(?![A-Za-z0-9_]|[-.][0-9]))",
+    "date": _VALUE_START + r"(?<![0-9][-.])[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])"
+    r"(?:(?=T[0-9]{2}:)|(?![A-Za-z0-9]|[-.][0-9]))",
     # The first line keeps out network addresses. Only a time with seconds can have an offset, as 09:00-12:00 is a range.
-    "time": r"(?:" + START + r"|(?<=[0-9]T))(?<![0-9][:.])(?<![0-9A-Fa-f:]{2}:)"
+    "time": r"(?:" + _VALUE_START + r"|(?<=[0-9]T))(?<![0-9][:.])(?<![0-9A-Fa-f:]{2}:)"
     r"(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2})?)?Z?"
-    r"(?![A-Za-z0-9_]|[:.][0-9A-Za-z])",
-    "uuid": START + r"[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}(?![A-Za-z0-9_])",
+    r"(?![A-Za-z0-9]|[:.][0-9A-Za-z])",
+    "uuid": _VALUE_START + r"[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}(?![A-Za-z0-9])",
 }
-# JSON text up to each quote. The group is there when the quote ends the name of a field.
-_JSON_PART = re.compile(r"[^\"]*(?:\"(\s*:)?|\Z)")
+# A string in JSON text. The group is there when it is the name of a field.
+_JSON_STRING = re.compile(r"\"[^\"\\]*(?:\\.[^\"\\]*)*\"(\s*:)?")
+# What stands for one character inside such a string. Two escapes can be one character, such as an emoji.
+_JSON_CHARACTER = re.compile(
+    r"\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\.|[^\\]", re.DOTALL
+)
 
 
 class RedactionError(ValueError):
@@ -110,7 +117,7 @@ class Rules:
         # An item without a pattern names a built-in rule. The order stays, because the first rule wins.
         items = lists[CHANGING_VALUES]
         named = [item for item in items if isinstance(item, str) and ":" not in item]
-        _known(CHANGING_VALUES, named, CHANGING)
+        _known(CHANGING_VALUES, named, CHANGING, ". To add a rule of your own, write `name: pattern`")
         self.changing = [
             _Rule(item, re.compile(CHANGING[item])) if item in named else _project_rule(CHANGING_VALUES, item)
             for item in items
@@ -157,18 +164,16 @@ class Rules:
             if len(found) == before:
                 return sorted(found)
 
-    def changing_spans(self, text: str) -> list[_Span]:
-        """Return the ordered matches of the ``changing`` rules, outside of what is or would be redacted.
+    def changing_spans(self, text: str, redacted: list[_Span]) -> list[_Span]:
+        """Return the ordered matches of the ``changing`` rules, outside of placeholders and ``redacted``, the ``spans`` of the text.
 
         Names of fields in JSON text do not count, because a check compares names exactly.
         """
         names, taken = bytearray(len(text)), bytearray(len(text))
-        if isinstance(json_value(text), (dict, list)):
-            for part in _JSON_PART.finditer(text):
-                if part.group(1):
-                    names[part.start() : part.end()] = b"\1" * len(part.group())
+        for start, end in _field_names(text):
+            names[start:end] = b"\1" * (end - start)
         secrets = [match.span() for match in PLACEHOLDER.finditer(text)]
-        secrets += [(span.start, span.end) for span in self.spans(text)]
+        secrets += [(span.start, span.end) for span in redacted]
         found: list[_Span] = []
         for start, end in gaps_between(sorted(secrets), len(text)):
             for rule in self.changing:
@@ -197,6 +202,22 @@ def _matches(rule: _Rule, text: str, start: int, end: int) -> Iterator[_Span]:
         if match.group(group):
             first, last = match.span(group)
             yield _Span(start + first, start + last, rule.name, match.group(group))
+
+
+def _field_names(text: str) -> Iterator[tuple[int, int]]:
+    """Where the names of fields are in JSON text, also in JSON text inside its strings."""
+    if json_value(text) is None:
+        return
+    for match in _JSON_STRING.finditer(text):
+        if match.group(1):
+            yield match.span()
+        elif '\\"' in match.group():  # Without an escaped quote there is no name inside.
+            inner = list(_field_names(json.loads(match.group())))
+            if inner:
+                start = match.start() + 1
+                places = [start + part.start() for part in _JSON_CHARACTER.finditer(match.group()[1:-1])]
+                places.append(match.end() - 1)
+                yield from ((places[first], places[last]) for first, last in inner)
 
 
 def attribute_name(key: str) -> str:
@@ -295,7 +316,7 @@ def _no_name_twice(option: str, names: list[str], built_in: Collection[str] = ()
         raise RedactionError(f"{option} uses a name twice, or the name of a built-in rule")
 
 
-def _known(option: str, names: list[str], choices: Any) -> None:
+def _known(option: str, names: list[str], choices: Any, advice: str = "") -> None:
     unknown = [name for name in names if name not in choices]
     if unknown:
-        raise RedactionError(f"{option} has no rule called {', '.join(unknown)}. Rules: {', '.join(choices)}")
+        raise RedactionError(f"{option} has no rule called {', '.join(unknown)}. Rules: {', '.join(choices)}{advice}")
