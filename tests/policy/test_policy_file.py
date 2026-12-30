@@ -410,6 +410,7 @@ def test_every_documented_key_loads(tmp_path: Path) -> None:
         "redact_patterns": ["customer-number: C-[0-9]+"],
         "redact_off": ["email", "jwt"],
         "redact_allow_credentials": ["jwt"],
+        "changing_values": ["date", "run-id: run-[0-9]+"],
     }
     path = tmp_path / "policy.json"
     path.write_text(json.dumps(options), encoding="utf-8")
@@ -504,7 +505,7 @@ NESTED = [
 
 
 @pytest.mark.parametrize("text", NESTED)
-@pytest.mark.parametrize("key", [*DEFAULT_POLICY, *REDACT_OPTIONS])
+@pytest.mark.parametrize("key", [*DEFAULT_POLICY, *REDACT_OPTIONS, "changing_values"])
 def test_a_nested_value_is_an_error_and_not_dropped(tmp_path: Path, key: str, text: str) -> None:
     path = tmp_path / ("policy.json" if text.startswith("{{") else "policy.yaml")
     path.write_text(text.format(key), encoding="utf-8")
@@ -541,7 +542,7 @@ def test_nothing_is_written_when_a_rule_is_nested(project: Path, text: str, caps
 
 def test_a_json_policy_with_every_empty_form_loads(tmp_path: Path) -> None:
     path = tmp_path / "policy.json"
-    keys = [key for key in (*DEFAULT_POLICY, *REDACT_OPTIONS) if key != "schema_version"]
+    keys = [key for key in (*DEFAULT_POLICY, *REDACT_OPTIONS, "changing_values") if key != "schema_version"]
     for empty in (None, []):
         path.write_text(json.dumps(dict.fromkeys(keys, empty)), encoding="utf-8")
         assert load_policy(path)["max_token_increase"] is None and load_rules(path).off == []
