@@ -7,6 +7,8 @@ from pathlib import Path
 
 # Avoid outbound HTTP lookups for LiteLLM's pricing map during offline replay.
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+# HolmesGPT limits the address space of its tools. On Linux, kubectl cannot start with the default limit.
+os.environ.setdefault("TOOL_MEMORY_LIMIT_MB", "16384")
 
 from adapter import FreezeReplayLLM, FreezeReplayToolCallingLLM, take_api_keys
 from holmes.core.tools import Toolset, ToolsetStatusEnum
