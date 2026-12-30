@@ -10,10 +10,9 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-
-import pytest
 
 EXAMPLE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(EXAMPLE / "tests"))
@@ -21,7 +20,7 @@ sys.path.insert(0, str(EXAMPLE / "tests"))
 from gemini_stand_in import gemini_stand_in  # noqa: E402
 
 LIVE = EXAMPLE / "runs" / "live.json"
-FROZEN = EXAMPLE / "runs" / "frozen.json"
+FROZEN = EXAMPLE / "runs" / "frozen"
 KUBECONFIG = EXAMPLE / "runs" / "kubeconfig"
 
 
@@ -32,27 +31,39 @@ def python(*args: str | Path, **env: str) -> str:
     return result.stdout
 
 
-@pytest.fixture(scope="module")
-def recorded() -> Iterator[dict[str, Any]]:
-    """The frozen run. The cluster is gone when a test gets it."""
+@contextmanager
+def record(case: str) -> Iterator[Path]:
+    """Give the frozen run. The cluster is gone by then."""
     try:
-        python(EXAMPLE / "incident.py", "start", "--timeout", "180")
+        python(EXAMPLE / "incident.py", "start", case, "--timeout", "180")
         with gemini_stand_in() as address:
             python(
                 EXAMPLE / "holmes_agent.py",
+                case,
                 GEMINI_API_KEY="key-for-the-stand-in",
                 HOLMES_API_BASE=address,
                 HOLMES_MAX_RPM="0",
             )
         print(LIVE.read_text())  # pytest shows this only when a step below fails.
-        python("-m", "freezereplay", "freeze", "--run", LIVE, "--out", FROZEN)
-        python(EXAMPLE / "check_recording.py", LIVE, FROZEN, "--kubeconfig", KUBECONFIG)
+        python("-m", "freezereplay", "freeze", "--run", LIVE, "--out-dir", FROZEN)
+        frozen = FROZEN / f"{json.loads(LIVE.read_text())['task']['id']}.json"
+        python(EXAMPLE / "check_recording.py", LIVE, frozen, "--kubeconfig", KUBECONFIG)
     finally:
         python(EXAMPLE / "incident.py", "delete")
-    yield json.loads(FROZEN.read_text())
+    yield frozen
 
 
-def test_holmesgpt_reads_the_pods_the_events_and_the_logs(recorded: dict[str, Any]) -> None:
+def replay(frozen: Path, out: Path) -> None:
+    assert not KUBECONFIG.exists()
+    config = EXAMPLE / "agents" / f"{frozen.stem}.yaml"
+    python("-m", "freezereplay", "check", "--agent-config", config, "--frozen", frozen, "--out", out)
+
+
+def test_our_own_incident(tmp_path: Path) -> None:
+    with record("checkout-oom") as frozen:
+        recorded: dict[str, Any] = json.loads(frozen.read_text())
+        replay(frozen, tmp_path / "out.json")
+    # HolmesGPT reads the pods, the events, and the logs.
     pods, events, logs = recorded["tool_calls"]
     assert (pods["name"], events["name"], logs["name"]) == (
         "kubernetes_jq_query",
@@ -67,7 +78,10 @@ def test_holmesgpt_reads_the_pods_the_events_and_the_logs(recorded: dict[str, An
     assert "ran out of memory" in recorded["final_answer"]
 
 
-def test_the_run_replays_after_the_cluster_is_deleted(recorded: dict[str, Any], tmp_path: Path) -> None:
-    assert not KUBECONFIG.exists()
-    config = EXAMPLE / "freezereplay.agent.yaml"
-    python("-m", "freezereplay", "check", "--agent-config", config, "--frozen", FROZEN, "--out", tmp_path / "out.json")
+def test_an_incident_of_sregym(tmp_path: Path) -> None:
+    with record("sregym-memory-quota") as frozen:
+        recorded: dict[str, Any] = json.loads(frozen.read_text())
+        replay(frozen, tmp_path / "out.json")
+    (events,) = recorded["tool_calls"]
+    assert "failed quota" in json.dumps(events["result"]["data"])
+    assert "must specify memory" in recorded["final_answer"]

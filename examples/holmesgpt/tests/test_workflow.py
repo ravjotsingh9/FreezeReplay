@@ -14,6 +14,7 @@ import yaml
 from conftest import EXAMPLE
 
 WORKFLOW = EXAMPLE.parents[1] / ".github" / "workflows" / "record-holmesgpt.yml"
+PREPARE_SREGYM = EXAMPLE.parents[1] / ".github" / "scripts" / "prepare-sregym.sh"
 OWNER_ONLY = (
     "github.actor == github.repository_owner",
     "github.triggering_actor == github.repository_owner",
@@ -116,7 +117,10 @@ def test_every_action_is_pinned(workflow) -> None:
 
 def test_the_job_installs_no_new_package_versions(workflow) -> None:
     steps = workflow["jobs"]["record"]["steps"]
-    assert "--uploaded-prior-to 20" in steps[index(steps, "pip install")]["run"]
+    scripts = [step.get("run", "") for step in steps] + [PREPARE_SREGYM.read_text()]
+    installs = [line for script in scripts for line in script.splitlines() if "pip install" in line]
+    assert len(installs) == 2
+    assert [line for line in installs if "--uploaded-prior-to 20" not in line] == []
 
 
 @pytest.mark.parametrize(

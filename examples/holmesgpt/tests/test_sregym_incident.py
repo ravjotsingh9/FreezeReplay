@@ -14,9 +14,14 @@ SREGYM_CASES = [name for name, case in CASES.items() if case.problem]
 VISIBLE = {
     "sregym-memory-quota": 'pods "search-1-a" is forbidden: failed quota: memory-limit-quota: must specify memory',
     "sregym-wrong-pods": "frontend-1-a search-1-a",
-    "sregym-stuck-jobs": "1 1 1",
+    "sregym-stuck-jobs": "audit-log-archiver-1=1 audit-log-archiver-2=1 audit-log-archiver-3=1 wrk2-job=1 ",
 }
-HEALTHY = {"sregym-memory-quota": "", "sregym-wrong-pods": "frontend-1-a", "sregym-stuck-jobs": "1"}
+NOT_VISIBLE = {
+    "sregym-memory-quota": "",
+    "sregym-wrong-pods": "frontend-1-a",
+    # The other job makes the load, and the first archive job is complete.
+    "sregym-stuck-jobs": "audit-log-archiver-1= audit-log-archiver-2=1 audit-log-archiver-3=1 wrk2-job=1 ",
+}
 
 Replace = Callable[[str], dict[str, Path]]
 
@@ -61,7 +66,7 @@ def test_sregym_makes_the_incident(run: Run, cluster: Replace, example: Path, tm
 
 @pytest.mark.parametrize("name", SREGYM_CASES)
 def test_a_fault_that_cannot_be_seen_is_a_clear_error(run: Run, cluster: Replace, example: Path, name: str) -> None:
-    cluster(HEALTHY[name])
+    cluster(NOT_VISIBLE[name])
     result = run(example / "incident.py", "start", name, "--timeout", "1")
     assert result.returncode == 1
     assert f"the fault of {name} could not be seen within 1 seconds" in result.stderr

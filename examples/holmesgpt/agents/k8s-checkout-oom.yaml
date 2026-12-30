@@ -1,0 +1,5 @@
+schema_version: freezereplay.agent.v1
+task_id: k8s-checkout-oom
+entry_point: ../holmes_agent.py
+callable: run_agent
+frozen: ../frozen/k8s-checkout-oom.json

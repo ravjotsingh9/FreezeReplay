@@ -15,9 +15,9 @@ HOLMESGPT_TOOLS = {"kubernetes_jq_query", "kubernetes_tabular_query", "kubernete
 NO_CLUSTER = 'case "$*" in "version --client"*) exit 0;; esac\necho "no cluster" >&2; exit 1'
 
 
-def check(run: Run, example: Path, tmp_path: Path, *options: str | Path):
-    config = example / "freezereplay.agent.yaml"
-    return run("-m", "freezereplay", "check", "--agent-config", config, "--out", tmp_path / "replay.json", *options)
+def check(run: Run, example: Path, tmp_path: Path, name: str = "freezereplay.agent.yaml"):
+    config = example / name
+    return run("-m", "freezereplay", "check", "--agent-config", config, "--out", tmp_path / "replay.json")
 
 
 @pytest.mark.parametrize("recording", RECORDINGS, ids=lambda path: path.stem)
@@ -32,7 +32,7 @@ def test_every_recording_replays_without_a_cluster(
     run: Run, commands: Callable[[str, str], Path], tmp_path: Path, recording: Path
 ) -> None:
     calls = commands("kubectl", NO_CLUSTER)
-    result = check(run, EXAMPLE, tmp_path, "--frozen", recording)
+    result = check(run, EXAMPLE, tmp_path, f"agents/{recording.stem}.yaml")
     assert result.returncode == 0, result.stderr
     assert "PASS" in result.stdout + result.stderr
     assert [call for call in calls.read_text().splitlines() if not call.startswith("version --client")] == []

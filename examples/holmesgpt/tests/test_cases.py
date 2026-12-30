@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 from cases import CASES, SREGYM_COMMIT
 from conftest import EXAMPLE, Run
 from gemini_stand_in import gemini_stand_in
@@ -53,6 +54,14 @@ def test_the_task_ids_differ_and_match_the_recordings() -> None:
         assert json.loads(path.read_text())["task_id"] == path.stem
 
 
+def test_every_case_has_an_agent_config() -> None:
+    configs = {path.stem: yaml.safe_load(path.read_text()) for path in (EXAMPLE / "agents").iterdir()}
+    assert set(configs) == {case.task_id for case in CASES.values()}
+    for task_id, config in configs.items():
+        assert config["task_id"] == task_id
+        assert config["frozen"] == f"../frozen/{task_id}.json"
+
+
 @pytest.mark.parametrize("name", CASES)
 def test_a_prompt_does_not_name_the_fault_the_problem_or_a_tool(name: str) -> None:
     case = CASES[name]
@@ -95,7 +104,7 @@ def recorded(run: Run, commands: Callable[[str, str], Path], example: Path, tmp_
 
 
 def check(run: Run, example: Path, frozen: Path, tmp_path: Path):
-    config = example / "freezereplay.agent.yaml"
+    config = example / "agents" / f"{frozen.stem}.yaml"
     out = tmp_path / "replay.json"
     return run("-m", "freezereplay", "check", "--agent-config", config, "--frozen", frozen, "--out", out)
 

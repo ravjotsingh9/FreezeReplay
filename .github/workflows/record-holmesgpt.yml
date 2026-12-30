@@ -3,7 +3,19 @@ name: Record the HolmesGPT example
 # Records HolmesGPT with live Gemini and a real cluster, and pushes the recording to a new branch.
 # Anyone with write access can start a manual workflow, or change this file on a branch. The key is therefore a secret
 # of the `holmesgpt-recording` environment: it needs the owner's approval, and only `main` can use it.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      case:
+        description: The incident to record
+        type: choice
+        required: true
+        default: checkout-oom
+        options:
+          - checkout-oom
+          - sregym-memory-quota
+          - sregym-wrong-pods
+          - sregym-stuck-jobs
 
 permissions: {}
 
@@ -17,6 +29,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      CASE: ${{ inputs.case }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,8 +44,12 @@ jobs:
         # Takes no package version that is newer than this date, so a new release cannot reach the key unseen.
         run: pip install --uploaded-prior-to 2026-12-30T00:00:00Z . -r examples/holmesgpt/requirements.txt
 
+      - name: Prepare the machine for SREGym
+        if: startsWith(inputs.case, 'sregym-')
+        run: bash .github/scripts/prepare-sregym.sh
+
       - name: Create the cluster and the incident
-        run: python examples/holmesgpt/incident.py start
+        run: python examples/holmesgpt/incident.py start "$CASE"
 
       - name: Run HolmesGPT with live Gemini
         # The only step that gets the key. It shows its output only if the key is not in it.
@@ -44,7 +62,7 @@ jobs:
             exit 1
           fi
           status=0
-          python examples/holmesgpt/holmes_agent.py > "$RUNNER_TEMP/output.txt" 2>&1 || status=$?
+          python examples/holmesgpt/holmes_agent.py "$CASE" > "$RUNNER_TEMP/output.txt" 2>&1 || status=$?
           if grep -rqF -e "$GEMINI_API_KEY" "$RUNNER_TEMP/output.txt" examples/holmesgpt/runs; then
             rm -rf "$RUNNER_TEMP/output.txt" examples/holmesgpt/runs/live.json
             echo "The API key is in the recording or in the output. Both were deleted." >&2
@@ -54,24 +72,27 @@ jobs:
           exit "$status"
 
       - name: Freeze the run
-        run: freezereplay freeze --run examples/holmesgpt/runs/live.json --out examples/holmesgpt/frozen/k8s-checkout-oom.json
+        run: freezereplay freeze --run examples/holmesgpt/runs/live.json --out-dir examples/holmesgpt/runs/frozen
 
       - name: Check that the recording is fit to publish
         run: |
           cd examples/holmesgpt
-          python check_recording.py runs/live.json frozen/k8s-checkout-oom.json --kubeconfig runs/kubeconfig
+          python check_recording.py runs/live.json runs/frozen/*.json --kubeconfig runs/kubeconfig
 
       - name: Delete the cluster
         run: python examples/holmesgpt/incident.py delete
 
       - name: Replay the recording without the key and the cluster
-        run: freezereplay check --agent-config examples/holmesgpt/freezereplay.agent.yaml --out "$RUNNER_TEMP/replay.json"
+        run: |
+          cd examples/holmesgpt
+          recording=$(ls runs/frozen/*.json)
+          freezereplay check --agent-config "agents/$(basename "$recording" .json).yaml" --frozen "$recording" --out "$RUNNER_TEMP/replay.json"
 
       - name: Pass the recording to the next job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: recording
-          path: examples/holmesgpt/frozen/k8s-checkout-oom.json
+          path: examples/holmesgpt/runs/frozen
           if-no-files-found: error
           retention-days: 3
 
@@ -97,8 +118,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
-          git add examples/holmesgpt/frozen/k8s-checkout-oom.json
-          git commit -m "Record the HolmesGPT example again"
+          git add examples/holmesgpt/frozen
+          git commit -m "Record a case of the HolmesGPT example"
           git push origin "$BRANCH"
           {
             echo "The recording is on the branch \`$BRANCH\`."
