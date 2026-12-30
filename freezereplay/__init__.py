@@ -5,7 +5,7 @@ The names in ``__all__`` are public. ``docs/guide.md`` lists the public submodul
 
 from importlib.metadata import PackageNotFoundError, version
 
-from freezereplay.adapters import agent, anthropic, openai, tool
+from freezereplay.adapters import agent, anthropic, litellm, openai, tool
 from freezereplay.check import check
 from freezereplay.record import SCHEMA_VERSION, attr_value, record_run, setup_tracing, write_run
 
@@ -21,6 +21,7 @@ __all__ = [
     "anthropic",
     "attr_value",
     "check",
+    "litellm",
     "openai",
     "record_run",
     "setup_tracing",

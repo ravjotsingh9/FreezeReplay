@@ -33,10 +33,11 @@ Redaction runs before every file is written.
 | `path.py` | Extract execution paths, detect parallel call groups, and validate frozen call references |
 | `agent_config.py` | Read `freezereplay.agent.yaml` and load the agent |
 | `replay.py` | Bind the active `ReplaySession` via `contextvars`, serve recorded model and tool fixtures (including `serve_tool`), and detect mismatches |
-| `adapters/` | First-party SDK adapters and decorators (`openai.py`, `anthropic.py`, `tools.py`, `_common.py`) |
+| `adapters/` | First-party SDK adapters and decorators (`openai.py`, `anthropic.py`, `litellm.py`, `tools.py`, `_common.py`) |
 | `adapters/tools.py` | `@freezereplay.agent` and `@freezereplay.tool` decorators for recording and replaying local agents and tools |
 | `adapters/openai.py` | Zero-dependency OpenAI and OpenAI-compatible client adapter (`wrap`) |
 | `adapters/anthropic.py` | Zero-dependency Anthropic client adapter (`wrap`) |
+| `adapters/litellm.py` | LiteLLM adapter (`wrap`) for Gemini and other providers. Imports `litellm` only when used |
 | `adapters/_common.py` | Shared internal helpers for SDK adapters and decorators |
 | `normalize.py` | Make two trees comparable |
 | `compare.py` | List the differences |
@@ -49,7 +50,7 @@ Redaction runs before every file is written.
 | `files.py` | Read JSON and YAML files, and explain what is wrong with them |
 | `tokens.py` | Find the model and tool calls, and add up their token counts |
 
-The examples are not part of the package. `examples/refund/` holds the demo agent and its offline model. `examples/holmesgpt/` holds an adapter for an agent that has its own model client and tool runner.
+The examples are not part of the package. `examples/refund/` holds the demo agent and its offline model. `examples/holmesgpt/` holds an adapter for an agent that calls models through LiteLLM and has its own tool runner.
 
 ## Design rules
 

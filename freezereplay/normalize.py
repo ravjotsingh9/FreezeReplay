@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from freezereplay.path import SETUP_ATTRS
+from freezereplay.path import RESPONSE, SETUP_ATTRS
 from freezereplay.record import decode_attribute
 from freezereplay.tokens import token_totals, walk_all_calls
 
@@ -25,6 +25,7 @@ TOKEN_ATTRS = {
 PAYLOAD_ATTRS = {
     "gen_ai.input.messages",
     "gen_ai.output.messages",
+    RESPONSE,
     "gen_ai.tool.call.arguments",
     "gen_ai.tool.call.result",
     *SETUP_ATTRS,

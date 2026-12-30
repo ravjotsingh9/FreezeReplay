@@ -17,7 +17,7 @@ RECORD_HELPERS = ("SCHEMA_VERSION", "attr_value", "record_run", "setup_tracing",
 
 def test_package_exports_the_documented_names() -> None:
     assert sorted(freezereplay.__all__) == sorted(
-        (*RECORD_HELPERS, "__version__", "agent", "anthropic", "check", "openai", "tool")
+        (*RECORD_HELPERS, "__version__", "agent", "anthropic", "check", "litellm", "openai", "tool")
     )
     for name in RECORD_HELPERS:
         assert getattr(freezereplay, name) is getattr(freezereplay.record, name)
@@ -26,6 +26,7 @@ def test_package_exports_the_documented_names() -> None:
     assert freezereplay.check is check_module.check
     assert freezereplay.openai is importlib.import_module("freezereplay.adapters.openai")
     assert freezereplay.anthropic is importlib.import_module("freezereplay.adapters.anthropic")
+    assert freezereplay.litellm is importlib.import_module("freezereplay.adapters.litellm")
     assert freezereplay.agent is tools_module.agent
     assert freezereplay.tool is tools_module.tool
 
@@ -39,7 +40,8 @@ def test_importing_package_does_not_require_optional_packages() -> None:
                 "import sys, freezereplay; "
                 "assert 'pytest' not in sys.modules; "
                 "assert 'openai' not in sys.modules; "
-                "assert 'anthropic' not in sys.modules"
+                "assert 'anthropic' not in sys.modules; "
+                "assert 'litellm' not in sys.modules"
             ),
         ],
         check=False,
