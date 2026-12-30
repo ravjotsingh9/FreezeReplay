@@ -30,6 +30,8 @@ Repository = "https://github.com/ravjotsingh9/FreezeReplay"
 dev = [
   "pytest>=8.4.2",
   "ruff>=0.17.8,<0.18",
+  "mypy>=2.5.0,<3",
+  "types-PyYAML>=6.0.12",
   "anthropic>=2.25.0",
   "litellm>=1.116.0",
   "openai>=3.76.1",
@@ -53,9 +55,20 @@ line-length = 120
 # Set here so a new ruff default cannot change CI.
 select = ["E4", "E7", "E9", "F", "B", "UP", "I", "SIM"]
 
+[tool.mypy]
+python_version = "3.11"
+
+[[tool.mypy.overrides]]
+# The pytest plugin also loads without pytest, which is an optional dependency.
+module = "pytest"
+ignore_missing_imports = true
+
 [build-system]
 requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["freezereplay*"]
+
+[tool.setuptools.package-data]
+freezereplay = ["py.typed"]

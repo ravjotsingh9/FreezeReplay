@@ -45,8 +45,8 @@ Redaction runs before every file is written.
 | `policy.py` | Read `freezereplay.yaml` and decide the verdict |
 | `redact/` | Redact secrets/PII with placeholders, match redacted inputs during replay, and run pre-write scans |
 | `report.py` | Explain a mismatch |
-| `check.py` | Provide the in-process `check()` API, re-record frozen runs for `--update`, and align a replay with its frozen recording or `--reference` run |
-| `cli.py` | The commands and what they print |
+| `check.py` | Run every step of a check for both the in-process `check()` API and the command, re-record frozen runs for `--update`, and align a replay with its frozen recording or `--reference` run |
+| `cli.py` | The commands, what they print, and their exit codes |
 | `pytest_plugin.py` | The `freezereplay_check` fixture, `frozen_cases()`, and `--freezereplay-update` |
 | `files.py` | Read JSON and YAML files, and explain what is wrong with them |
 | `tokens.py` | Find the model and tool calls, and add up their token counts |

@@ -66,7 +66,7 @@ class _Completions(ResourceProxy):
         if response is None:
             response = _older_response(call.model, messages, usage)
         if not isinstance(response, dict) or len(response.get("choices") or []) != len(messages):
-            call.session.fail("frozen-run miss: the recorded model call has no OpenAI response. Record it again")
+            call.fail("frozen-run miss: the recorded model call has no OpenAI response. Record it again")
         choices = [
             {**choice, "message": message} for choice, message in zip(response["choices"], messages, strict=True)
         ]

@@ -12,7 +12,7 @@ import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from weakref import WeakKeyDictionary
 
 from opentelemetry import trace
@@ -113,13 +113,15 @@ def _connect(service_name: str) -> tuple[TracerProvider, _RecordProcessor, bool]
             f"cannot record spans: the installed tracer provider ({type(provider).__name__}) does not accept "
             "span processors or is disabled. Install an OpenTelemetry SDK TracerProvider, or call setup_tracing first."
         )
+    # It may be a provider of another class that takes span processors like the one of the SDK.
+    sdk_provider = cast(TracerProvider, provider)
     with _PROCESSORS_LOCK:
-        processor = _PROCESSORS.get(provider)
+        processor = _PROCESSORS.get(sdk_provider)
         if processor is None:
             processor = _RecordProcessor()
-            provider.add_span_processor(processor)
-            _PROCESSORS[provider] = processor
-    return provider, processor, installed
+            sdk_provider.add_span_processor(processor)
+            _PROCESSORS[sdk_provider] = processor
+    return sdk_provider, processor, installed
 
 
 def setup_tracing(service_name: str = "freezereplay") -> tuple[TracerProvider, CollectingExporter]:

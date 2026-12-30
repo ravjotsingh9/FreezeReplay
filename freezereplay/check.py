@@ -44,13 +44,46 @@ from freezereplay.tokens import token_totals, walk_all_calls
 
 
 @dataclass(frozen=True)
-class _ResolvedTarget:
+class _Target:
+    """What a check works on, from the options, then the agent config, then the defaults."""
+
     task_id: str
     frozen: Path
     agent_config: Path | None
     policy: Path
     policy_required: bool
     has_task_id: bool
+    replay: str | None = None  # As written in the agent config.
+
+
+@dataclass
+class CheckState:
+    """The mode of a check, and whether its agent has started. It stays readable after an unexpected error."""
+
+    self_replay: bool = False
+    agent_ran: bool = False
+
+    @property
+    def mode(self) -> str:
+        return "self_replay" if self.self_replay else "agent"
+
+    @property
+    def agent_tested(self) -> bool:
+        return self.agent_ran and not self.self_replay
+
+    def mark_ran(self) -> None:
+        self.agent_ran = True
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """A verdict, and what the command needs to print it."""
+
+    verdict: dict[str, Any]
+    problem: Exception | None = None  # What stopped the check before it had a result.
+    task_id: str | None = None
+    written: Path | None = None  # The replay or the new recording. None for a temporary file.
+    replay_run: dict[str, Any] | None = None
 
 
 def error_verdict(
@@ -204,8 +237,8 @@ def update_frozen_run(
 
 def _same_file(first: Path, second: Path) -> bool:
     try:
-        return os.path.samefile(first, second)
-    except OSError:
+        return os.path.samefile(first, second)  # Also true for a hard link, or a name in another case.
+    except OSError:  # One of them does not exist.
         return os.path.realpath(first) == os.path.realpath(second)
 
 
@@ -217,6 +250,7 @@ def _protect_output(
     policy: Path,
     agent_config: Path | None,
 ) -> None:
+    """Refuse a replay path that is also an input. The replay would overwrite or delete that file."""
     inputs = {
         "recording": frozen,
         "reference": reference,
@@ -235,7 +269,7 @@ def _resolve_target(
     agent_config: Path | None,
     task_id: str | None,
     policy: Path | None,
-) -> _ResolvedTarget:
+) -> _Target:
     frozen_explicit = frozen is not None
     if agent is not None:
         if task_id:
@@ -249,16 +283,16 @@ def _resolve_target(
             resolved_task_id = frozen.stem
         else:
             raise NoTaskError()
-        resolved_frozen = frozen or frozen_path_for(resolved_task_id, Path.cwd() / DEFAULT_FROZEN_DIR)
-        return _ResolvedTarget(
+        return _Target(
             task_id=resolved_task_id,
-            frozen=resolved_frozen,
+            frozen=frozen or frozen_path_for(resolved_task_id, Path.cwd() / DEFAULT_FROZEN_DIR),
             agent_config=None,
             policy=policy or DEFAULT_POLICY_PATH,
             policy_required=policy is not None,
             has_task_id=bool(task_id),
         )
 
+    # The agent itself is loaded later, by the replay.
     discovered = discover_agent_config(agent_config)
     config = load_agent_config(discovered) if discovered else None
     settings = config or {}
@@ -270,28 +304,198 @@ def _resolve_target(
     configured_policy = (
         resolve_config_path(resolved_agent_config, settings.get("policy")) if resolved_agent_config else None
     )
-    return _ResolvedTarget(
+    return _Target(
         task_id=resolved_task_id,
         frozen=resolved_frozen or frozen_path_for(resolved_task_id, Path.cwd() / DEFAULT_FROZEN_DIR),
         agent_config=resolved_agent_config,
         policy=policy or configured_policy or DEFAULT_POLICY_PATH,
         policy_required=policy is not None or configured_policy is not None,
         has_task_id=bool(task_id or (config and config.get("task_id"))),
+        replay=settings.get("replay") if resolved_agent_config else None,
     )
 
 
-def _update_verdict(frozen_path: Path) -> dict[str, Any]:
+def _pass_verdict(state: CheckState) -> dict[str, Any]:
+    """The verdict of a check that passed without a comparison."""
     return {
         "schema_version": VERDICT_SCHEMA,
         "verdict": "pass",
         "first_drift": None,
         "allowed": [],
         "failures": [],
-        "mode": "agent",
-        "agent_tested": True,
-        "updated": True,
-        "frozen_path": str(frozen_path),
+        "mode": state.mode,
+        "agent_tested": state.agent_tested,
     }
+
+
+def _stopped(state: CheckState, kind: str, problem: Exception, *, agent_tested: bool = False) -> CheckResult:
+    verdict = error_verdict(kind, str(problem), mode=state.mode, agent_tested=agent_tested)
+    return CheckResult(verdict, problem)
+
+
+def _run_stopped(state: CheckState, problem: Exception) -> CheckResult:
+    """The result for an error that came up while the agent was loaded or ran."""
+    if isinstance(problem, RecordingError):
+        return _stopped(state, "recording_error", problem)
+    if isinstance(problem, AgentConfigError):
+        return _stopped(state, "config_error", problem)
+    if isinstance(problem, AgentError):
+        kind = "agent_error"
+    elif isinstance(problem, InputError):
+        kind = "recording_error"
+    else:
+        kind = "agent_error" if state.agent_ran else "config_error"
+    return _stopped(state, kind, problem, agent_tested=state.agent_tested)
+
+
+def _option_problem(
+    *, agent: Callable[..., Any] | None, agent_config: Path | str | None, self_replay: bool, update: bool
+) -> str | None:
+    if update and self_replay:
+        return "cannot combine --update with --self-replay"
+    if agent is None:
+        return None
+    if self_replay:
+        return "cannot pass both agent and self_replay"
+    if agent_config is not None:
+        return "cannot pass both agent and agent_config"
+    return None if callable(agent) else "agent must be callable"
+
+
+def _path(value: Path | str | None) -> Path | None:
+    return Path(value) if value is not None else None
+
+
+def run_check(
+    state: CheckState,
+    *,
+    frozen: Path | str | None = None,
+    agent: Callable[..., Any] | None = None,
+    agent_config: Path | str | None = None,
+    task_id: str | None = None,
+    policy: Path | str | None = None,
+    reference: Path | str | None = None,
+    out: Path | str | None = None,
+    replay_only: bool = False,
+    update: bool = False,
+    command_line: bool = False,
+) -> CheckResult:
+    """Run every step of a check, for ``check()`` and for the ``freezereplay check`` command.
+
+    An unexpected error from the agent is raised. Four things depend on ``command_line``. The command uses
+    ``replay`` from the agent config when ``out`` is not given. It settles the replay path before it reads the
+    policy file, and ``check()`` does so after. Only the command gets the replay back under ``replay_only``.
+    And the temporary folder has another name prefix.
+    """
+    unusable = _option_problem(agent=agent, agent_config=agent_config, self_replay=state.self_replay, update=update)
+    if unusable:
+        return _stopped(state, "config_error", AgentConfigError(unusable))
+    reference_path = _path(reference)
+    try:
+        target = _resolve_target(
+            frozen=_path(frozen),
+            agent=agent,
+            agent_config=_path(agent_config),
+            task_id=task_id,
+            policy=_path(policy),
+        )
+    except (AgentConfigError, InputError) as exc:
+        return _stopped(state, "config_error", exc)
+    except RecordingError as exc:
+        return _stopped(state, "recording_error", exc)
+    if command_line and out is None and target.agent_config is not None:
+        out = resolve_config_path(target.agent_config, target.replay)
+    if update:
+        return _run_update(state, target, agent)
+
+    with contextlib.ExitStack() as stack:
+
+        def settle_out() -> Path:
+            if out is None:
+                prefix = "freezereplay-" if command_line else None
+                return Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=prefix))) / "replay.json"
+            path = Path(out)
+            _protect_output(
+                path,
+                frozen=target.frozen,
+                reference=reference_path,
+                policy=target.policy,
+                agent_config=target.agent_config,
+            )
+            return path
+
+        try:
+            if command_line:
+                out_path = settle_out()
+                loaded_policy, rules = _load_policy(target, replay_only)
+            else:
+                loaded_policy, rules = _load_policy(target, replay_only)
+                out_path = settle_out()
+            redactor = Redactor(rules)
+        except (AgentConfigError, InputError, PolicyError, RedactionError) as exc:
+            return _stopped(state, "config_error", exc)
+
+        try:
+            written = replay_agent(
+                target.task_id,
+                target.frozen,
+                out_path,
+                agent_config=target.agent_config,
+                self_replay=state.self_replay,
+                redactor=redactor,
+                on_agent_start=state.mark_ran,
+                runner=agent,
+            )
+        except FrozenRunMiss as exc:
+            return CheckResult(miss_verdict(exc, agent_tested=state.agent_tested, mode=state.mode), exc)
+        except (RecordingError, AgentConfigError, AgentError, RedactionError) as exc:
+            return _run_stopped(state, exc)
+
+        kept = written if out is not None else None
+        if replay_only and not command_line:
+            return CheckResult(_pass_verdict(state), task_id=target.task_id, written=kept)
+        replay_run = json.loads(written.read_text(encoding="utf-8"))
+
+    if replay_only:
+        verdict = _pass_verdict(state)
+    else:
+        try:
+            recorded = load_recording(target.frozen)
+            ref_tree, replay_tree = compare_to_recording(recorded, replay_run, reference_path, rules, redactor)
+        except InputError as exc:
+            return _stopped(state, "recording_error", exc, agent_tested=state.agent_tested)
+        verdict = apply_policy(compare_trees(ref_tree, replay_tree), ref_tree, replay_tree, loaded_policy)
+        verdict["mode"] = state.mode
+        verdict["agent_tested"] = state.agent_tested
+    return CheckResult(verdict, task_id=target.task_id, written=kept, replay_run=replay_run)
+
+
+def _load_policy(target: _Target, replay_only: bool) -> tuple[dict[str, Any] | None, Rules]:
+    """The policy and the redaction rules. A replay without a comparison needs only the rules."""
+    if replay_only:
+        return None, load_rules(target.policy, required=target.policy_required)
+    return load_policy_and_rules(target.policy, required=target.policy_required)
+
+
+def _run_update(state: CheckState, target: _Target, agent: Callable[..., Any] | None) -> CheckResult:
+    try:
+        redactor = Redactor(load_rules(target.policy, required=target.policy_required))
+    except (AgentConfigError, PolicyError, RedactionError) as exc:
+        return _stopped(state, "config_error", exc)
+    try:
+        written = update_frozen_run(
+            target.task_id,
+            target.frozen,
+            agent=agent,
+            agent_config=target.agent_config,
+            redactor=redactor,
+            on_agent_start=state.mark_ran,
+            has_task_id=target.has_task_id,
+        )
+    except (RecordingError, AgentConfigError, AgentError, InputError, RedactionError) as exc:
+        return _run_stopped(state, exc)
+    verdict = {**_pass_verdict(state), "updated": True, "frozen_path": str(written)}
+    return CheckResult(verdict, task_id=target.task_id, written=written)
 
 
 def check(
@@ -313,140 +517,16 @@ def check(
     removed before returning. Set ``update=True`` to re-record the agent live and overwrite
     ``frozen``.
     """
-    mode = "self_replay" if self_replay else "agent"
-    if update and self_replay:
-        return error_verdict(
-            "config_error", "cannot combine --update with --self-replay", mode=mode, agent_tested=False
-        )
-    if agent is not None and self_replay:
-        return error_verdict("config_error", "cannot pass both agent and self_replay", mode=mode, agent_tested=False)
-    if agent is not None and agent_config is not None:
-        return error_verdict("config_error", "cannot pass both agent and agent_config", mode=mode, agent_tested=False)
-    if agent is not None and not callable(agent):
-        return error_verdict("config_error", "agent must be callable", mode=mode, agent_tested=False)
-
-    frozen_path = Path(frozen) if frozen is not None else None
-    agent_config_path = Path(agent_config) if agent_config is not None else None
-    policy_path = Path(policy) if policy is not None else None
-    reference_path = Path(reference) if reference is not None else None
-
-    try:
-        target = _resolve_target(
-            frozen=frozen_path,
-            agent=agent,
-            agent_config=agent_config_path,
-            task_id=task_id,
-            policy=policy_path,
-        )
-    except (AgentConfigError, InputError) as exc:
-        return error_verdict("config_error", str(exc), mode=mode, agent_tested=False)
-    except RecordingError as exc:
-        return error_verdict("recording_error", str(exc), mode=mode, agent_tested=False)
-
-    agent_ran = False
-
-    def mark_ran() -> None:
-        nonlocal agent_ran
-        agent_ran = True
-
-    if update:
-        try:
-            rules = load_rules(target.policy, required=target.policy_required)
-            redactor = Redactor(rules)
-        except (AgentConfigError, PolicyError, RedactionError) as exc:
-            return error_verdict("config_error", str(exc), mode=mode, agent_tested=False)
-        try:
-            written = update_frozen_run(
-                target.task_id,
-                target.frozen,
-                agent=agent,
-                agent_config=target.agent_config,
-                redactor=redactor,
-                on_agent_start=mark_ran,
-                has_task_id=target.has_task_id,
-            )
-        except RecordingError as exc:
-            return error_verdict("recording_error", str(exc), mode=mode, agent_tested=False)
-        except AgentConfigError as exc:
-            return error_verdict("config_error", str(exc), mode=mode, agent_tested=False)
-        except AgentError as exc:
-            return error_verdict("agent_error", str(exc), mode=mode, agent_tested=agent_ran)
-        except InputError as exc:
-            return error_verdict("recording_error", str(exc), mode=mode, agent_tested=agent_ran)
-        except RedactionError as exc:
-            kind = "agent_error" if agent_ran else "config_error"
-            return error_verdict(kind, str(exc), mode=mode, agent_tested=agent_ran)
-        return _update_verdict(written)
-
-    try:
-        if replay_only:
-            rules = load_rules(target.policy, required=target.policy_required)
-            loaded_policy = None
-        else:
-            loaded_policy, rules = load_policy_and_rules(target.policy, required=target.policy_required)
-        redactor = Redactor(rules)
-    except (AgentConfigError, PolicyError, RedactionError) as exc:
-        return error_verdict("config_error", str(exc), mode=mode, agent_tested=False)
-
-    with contextlib.ExitStack() as stack:
-        if out is None:
-            tmp_dir = stack.enter_context(tempfile.TemporaryDirectory())
-            out_path = Path(tmp_dir) / "replay.json"
-        else:
-            out_path = Path(out)
-            try:
-                _protect_output(
-                    out_path,
-                    frozen=target.frozen,
-                    reference=reference_path,
-                    policy=target.policy,
-                    agent_config=target.agent_config,
-                )
-            except InputError as exc:
-                return error_verdict("config_error", str(exc), mode=mode, agent_tested=False)
-
-        try:
-            written = replay_agent(
-                target.task_id,
-                target.frozen,
-                out_path,
-                agent_config=target.agent_config,
-                self_replay=self_replay,
-                redactor=redactor,
-                on_agent_start=mark_ran,
-                runner=agent,
-            )
-        except FrozenRunMiss as exc:
-            return miss_verdict(exc, agent_tested=agent_ran and not self_replay, mode=mode)
-        except RecordingError as exc:
-            return error_verdict("recording_error", str(exc), mode=mode, agent_tested=False)
-        except AgentConfigError as exc:
-            return error_verdict("config_error", str(exc), mode=mode, agent_tested=False)
-        except AgentError as exc:
-            return error_verdict("agent_error", str(exc), mode=mode, agent_tested=agent_ran and not self_replay)
-        except RedactionError as exc:
-            kind = "agent_error" if agent_ran else "config_error"
-            return error_verdict(kind, str(exc), mode=mode, agent_tested=agent_ran and not self_replay)
-
-        if replay_only:
-            return {
-                "schema_version": VERDICT_SCHEMA,
-                "verdict": "pass",
-                "first_drift": None,
-                "allowed": [],
-                "failures": [],
-                "mode": mode,
-                "agent_tested": agent_ran and not self_replay,
-            }
-
-        replay_run = json.loads(written.read_text(encoding="utf-8"))
-
-    try:
-        recorded = load_recording(target.frozen)
-        ref_tree, replay_tree = compare_to_recording(recorded, replay_run, reference_path, rules, redactor)
-    except InputError as exc:
-        return error_verdict("recording_error", str(exc), mode=mode, agent_tested=agent_ran and not self_replay)
-    verdict = apply_policy(compare_trees(ref_tree, replay_tree), ref_tree, replay_tree, loaded_policy)
-    verdict["mode"] = mode
-    verdict["agent_tested"] = agent_ran and not self_replay
-    return verdict
+    result = run_check(
+        CheckState(self_replay),
+        frozen=frozen,
+        agent=agent,
+        agent_config=agent_config,
+        task_id=task_id,
+        policy=policy,
+        reference=reference,
+        out=out,
+        replay_only=replay_only,
+        update=update,
+    )
+    return result.verdict
