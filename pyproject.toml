@@ -27,7 +27,13 @@ Homepage = "https://github.com/ravjotsingh9/FreezeReplay"
 Repository = "https://github.com/ravjotsingh9/FreezeReplay"
 
 [project.optional-dependencies]
-dev = ["pytest>=8.4.2", "ruff>=0.17.8,<0.18", "litellm>=1.116.0"]
+dev = [
+  "pytest>=8.4.2",
+  "ruff>=0.17.8,<0.18",
+  "anthropic>=2.25.0",
+  "litellm>=1.116.0",
+  "openai>=3.76.1",
+]
 
 [project.scripts]
 freezereplay = "freezereplay.cli:main"

@@ -7,18 +7,11 @@ from __future__ import annotations
 
 import importlib
 import inspect
-import re
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from typing import Any
 
-from opentelemetry import trace
-from opentelemetry.trace import SpanKind
-
-from freezereplay.adapters._common import _get_attr, _set_usage_attrs, _to_plain, _validated_output_messages
-from freezereplay.path import LLM, REQUEST_PREFIX, RESPONSE
-from freezereplay.record import NOT_RECORDED, attr_value
-from freezereplay.replay import active_session
+from freezereplay.adapters._common import _to_plain
+from freezereplay.adapters._model_call import ModelCall, model_call
 
 # How a request is sent, not what is asked. LiteLLM's own lists of such arguments are added to these.
 _NOT_COMPARED = {
@@ -47,10 +40,6 @@ _COMPARED = {
     "prompt_variables",
     "prompt_version",
 }
-# An argument that no list has could still hold a credential. ``max_tokens`` and ``prompt_cache_key`` do not.
-_CREDENTIAL = re.compile(r"(^|_)(auth|credentials?|key|password|secret|token)(_|$)")
-_NOT_CREDENTIALS = {"prompt_cache_key"}
-_NO_STREAMING = "streaming is not supported"
 
 
 def _own_arguments() -> set[str]:
@@ -77,13 +66,6 @@ def _plain_messages(messages: Any) -> Any:
     return [_to_plain(_dump(message, exclude_none=True)) for message in messages]
 
 
-def _plain_setting(value: Any) -> Any:
-    schema = getattr(value, "model_json_schema", None)
-    if isinstance(value, type) and callable(schema):  # ``response_format`` can be a Pydantic class.
-        return {"name": value.__name__, "schema": schema()}
-    return _to_plain(value)
-
-
 def _copied(value: Any) -> Any:
     """Copy lists and dicts, but not the objects in them, such as a Pydantic class or a client."""
     if type(value) is dict:
@@ -93,65 +75,21 @@ def _copied(value: Any) -> Any:
     return value
 
 
-class _Call:
-    """One model call: its span, and the session that answers it during a check."""
+def _split(response: Any) -> tuple[Any, list[Any]]:
+    dumped = _dump(response, mode="json")
+    return dumped, [choice.pop("message") for choice in dumped["choices"]]
 
-    def __init__(self, span: Any, model: str) -> None:
-        self.span = span
-        self.model = model
-        self.session = active_session()
-        self.messages: Any = None
 
-    def refuse(self, reason: str) -> None:
-        """This call cannot be recorded. That stops a check or the recording, but never a live call."""
-        self.span.set_attribute(NOT_RECORDED, reason)
-        if self.session is not None:
-            self.session.fail(f"frozen-run miss: model call {self.model}: {reason}")
+def _record(call: ModelCall, response: Any) -> Any:
+    return call.record(response, _split, ("prompt_tokens", "completion_tokens"))
 
-    def set(self, key: str, name: str, value: Any, plain: Any = _to_plain) -> Any:
-        """Store a value on the span, and return it as plain values."""
-        try:
-            stored = plain(value)
-            self.span.set_attribute(key, attr_value(stored))
-            return stored
-        except Exception as exc:  # Can come from the value's own code, so its message could hold anything.
-            self.refuse(f"{name}: {type(exc).__name__}")
-            return None
 
-    def replay(self) -> Any:
-        fixture = self.session.serve(LLM, {"model": self.model, "input_messages": self.messages})
-        messages = _validated_output_messages(self.session, fixture)
-        response = fixture.get("response")
-        if not isinstance(response, dict) or len(response.get("choices") or []) != len(messages):
-            self.session.fail("frozen-run miss: the recorded model call has no LiteLLM response. Record it again")
-        self.span.set_attribute("gen_ai.output.messages", attr_value(messages))
-        self.span.set_attribute(RESPONSE, attr_value(response))
-        _set_usage_attrs(self.span, fixture.get("usage") or {})
-        choices = [
-            {**choice, "message": message} for choice, message in zip(response["choices"], messages, strict=True)
-        ]
-        return importlib.import_module("litellm").ModelResponse(**{**response, "choices": choices})
-
-    def record(self, response: Any) -> Any:
-        def split(value: Any) -> dict[str, Any]:
-            dumped = _dump(value, mode="json")
-            messages.extend(choice.pop("message") for choice in dumped["choices"])
-            return dumped
-
-        messages: list[Any] = []
-        if not self.span.is_recording() or NOT_RECORDED in (getattr(self.span, "attributes", None) or {}):
-            return response
-        self.set(RESPONSE, "response", response, split)
-        self.set("gen_ai.output.messages", "response", messages)
-        usage = _get_attr(response, "usage")
-        _set_usage_attrs(
-            self.span,
-            {
-                "input_tokens": _get_attr(usage, "prompt_tokens"),
-                "output_tokens": _get_attr(usage, "completion_tokens"),
-            },
-        )
-        return response
+def _replay(call: ModelCall) -> Any:
+    messages, response, _ = call.serve()
+    if not isinstance(response, dict) or len(response.get("choices") or []) != len(messages):
+        call.session.fail("frozen-run miss: the recorded model call has no LiteLLM response. Record it again")
+    choices = [{**choice, "message": message} for choice, message in zip(response["choices"], messages, strict=True)]
+    return importlib.import_module("litellm").ModelResponse(**{**response, "choices": choices})
 
 
 class _LiteLLMProxy:
@@ -164,14 +102,14 @@ class _LiteLLMProxy:
     def completion(self, *args: Any, **kwargs: Any) -> Any:
         with self._call(args, kwargs) as call:
             if call.session is not None:
-                return call.replay()
-            return call.record(self._client.completion(*self._sent(args), **self._sent(kwargs)))
+                return _replay(call)
+            return _record(call, self._client.completion(*self._sent(args), **self._sent(kwargs)))
 
     async def acompletion(self, *args: Any, **kwargs: Any) -> Any:
         with self._call(args, kwargs) as call:
             if call.session is not None:
-                return call.replay()
-            return call.record(await self._client.acompletion(*self._sent(args), **self._sent(kwargs)))
+                return _replay(call)
+            return _record(call, await self._client.acompletion(*self._sent(args), **self._sent(kwargs)))
 
     def _sent(self, arguments: Any) -> Any:
         """Copy what is compared, because some versions of LiteLLM edit the tools they are given.
@@ -182,30 +120,17 @@ class _LiteLLMProxy:
             return tuple(_copied(value) for value in arguments)
         return {name: value if name in self._skipped else _copied(value) for name, value in arguments.items()}
 
-    @contextmanager
-    def _call(self, args: tuple[Any, ...], kwargs: Mapping[str, Any]) -> Iterator[_Call]:
+    def _call(self, args: tuple[Any, ...], kwargs: Mapping[str, Any]) -> Any:
         request = {**dict(zip(self._positional, args, strict=False)), **kwargs}
-        model = str(request.pop("model", "") or "")
-        tracer = trace.get_tracer("freezereplay.litellm")
-        with tracer.start_as_current_span(f"chat {model}", kind=SpanKind.CLIENT) as span:
-            call = _Call(span, model)
-            span.set_attribute("gen_ai.operation.name", "chat")
-            span.set_attribute(
-                "gen_ai.provider.name", self._provider or (model.split("/")[0] if "/" in model else "litellm")
-            )
-            span.set_attribute("gen_ai.request.model", model)
-            messages = request.pop("messages", None) or []
-            call.messages = call.set("gen_ai.input.messages", "messages", messages, _plain_messages)
-            for name, value in request.items():
-                if value is None or name in self._skipped:
-                    continue
-                if _CREDENTIAL.search(name) and name not in _NOT_CREDENTIALS:
-                    continue
-                key = "gen_ai.tool.definitions" if name == "tools" else f"{REQUEST_PREFIX}{name}"
-                call.set(key, name, value, _plain_setting)
-            if request.get("stream"):
-                call.refuse(_NO_STREAMING)
-            yield call
+        model = str(request.get("model") or "")
+        return model_call(
+            "litellm",
+            self._provider or (model.split("/")[0] if "/" in model else "litellm"),
+            request,
+            skipped=self._skipped,
+            attributes={"tools": "gen_ai.tool.definitions"},
+            plain_messages=_plain_messages,
+        )
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)

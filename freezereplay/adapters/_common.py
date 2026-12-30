@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 
@@ -74,14 +74,6 @@ def _get_attr(obj: Any, key: str, default: Any = None) -> Any:
     if isinstance(obj, Mapping):
         return obj.get(key, default)
     return getattr(obj, key, default)
-
-
-def _set_request_attrs(span: Any, kwargs: Mapping[str, Any], mapping: Sequence[tuple[str, str]]) -> None:
-    """Set scalar primitive ``gen_ai.request.*`` attributes present in ``kwargs``."""
-    for key, attr in mapping:
-        val = kwargs.get(key)
-        if val is not None and isinstance(val, (bool, int, float, str)):
-            span.set_attribute(attr, val)
 
 
 def _set_usage_attrs(span: Any, usage: Mapping[str, Any]) -> None:
