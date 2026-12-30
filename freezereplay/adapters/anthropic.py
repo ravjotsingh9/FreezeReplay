@@ -55,7 +55,7 @@ class _Messages(ResourceProxy):
         if response is None:
             response = _older_response(call.model, content, usage)
         if not isinstance(response, dict) or "stop_reason" not in response:
-            call.session.fail("frozen-run miss: the recorded model call has no Anthropic response. Record it again")
+            call.fail("frozen-run miss: the recorded model call has no Anthropic response. Record it again")
         data = {**response, "role": _get_attr(messages[0], "role") or "assistant", "content": content}
         return build_response(self._resource, "anthropic", "types", "Message", data)
 

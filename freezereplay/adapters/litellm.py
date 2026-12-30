@@ -87,7 +87,7 @@ def _record(call: ModelCall, response: Any) -> Any:
 def _replay(call: ModelCall) -> Any:
     messages, response, _ = call.serve()
     if not isinstance(response, dict) or len(response.get("choices") or []) != len(messages):
-        call.session.fail("frozen-run miss: the recorded model call has no LiteLLM response. Record it again")
+        call.fail("frozen-run miss: the recorded model call has no LiteLLM response. Record it again")
     choices = [{**choice, "message": message} for choice, message in zip(response["choices"], messages, strict=True)]
     return importlib.import_module("litellm").ModelResponse(**{**response, "choices": choices})
 

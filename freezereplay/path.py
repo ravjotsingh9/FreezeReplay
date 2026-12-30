@@ -221,6 +221,7 @@ def check_path(frozen: dict[str, Any], models: bool = True) -> None:
     found: dict[str, list[tuple[Any, Any]]] = {LLM: [], TOOL: []}
     for node in walk_calls(saved_roots(frozen)):
         call, kind = node.get("call") or {}, call_kind(node)
+        assert kind is not None  # walk_calls yields only calls.
         found[kind].append((call.get("index"), identity(kind, node["attributes"], IDENTITY[kind][0])))
     for kind, field in CALL_LISTS.items():
         calls = [(index, identity(kind, call, IDENTITY[kind][1])) for index, call in enumerate(frozen.get(field) or [])]

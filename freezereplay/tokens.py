@@ -18,7 +18,8 @@ def walk_spans(nodes: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
 
 
 def call_kind(node: dict[str, Any]) -> str | None:
-    return OPERATIONS.get((node.get("attributes") or {}).get("gen_ai.operation.name"))
+    operation: Any = (node.get("attributes") or {}).get("gen_ai.operation.name")  # A file can hold any value here.
+    return OPERATIONS.get(operation)
 
 
 def walk_calls(nodes: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:

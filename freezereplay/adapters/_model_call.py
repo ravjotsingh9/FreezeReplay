@@ -6,7 +6,7 @@ import importlib
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, NoReturn
 
 from opentelemetry import trace
 from opentelemetry.trace import SpanKind
@@ -20,7 +20,7 @@ from freezereplay.adapters._common import (
 )
 from freezereplay.path import LLM, REQUEST_PREFIX, RESPONSE
 from freezereplay.record import NOT_RECORDED, attr_value
-from freezereplay.replay import active_session
+from freezereplay.replay import ReplaySession, active_session
 
 # An argument that no list has could still hold a credential. ``max_tokens`` and ``prompt_cache_key`` do not.
 _CREDENTIAL = re.compile(r"(^|_)(auth|credentials?|key|password|secret|token)(_|$)")
@@ -67,6 +67,14 @@ class ModelCall:
         if self.session is not None:
             self.session.fail(f"frozen-run miss: model call {self.model}: {reason}")
 
+    def fail(self, message: str) -> NoReturn:
+        """Stop the check, because the recording cannot answer this call."""
+        self._replay_session().fail(message)
+
+    def _replay_session(self) -> ReplaySession:
+        assert self.session is not None  # The adapters read a recorded response only during a check.
+        return self.session
+
     def set(self, key: str, name: str, value: Any, plain: Callable[[Any], Any] = _to_plain) -> Any:
         """Store a value on the span, and return it as plain values."""
         try:
@@ -79,8 +87,9 @@ class ModelCall:
 
     def serve(self) -> tuple[list[Any], Any, dict[str, Any]]:
         """The recorded messages, the rest of the response (None in an older recording), and the usage."""
-        fixture = self.session.serve(LLM, {"model": self.model, "input_messages": self.messages})
-        messages = _validated_output_messages(self.session, fixture)
+        session = self._replay_session()
+        fixture = session.serve(LLM, {"model": self.model, "input_messages": self.messages})
+        messages = _validated_output_messages(session, fixture)
         response, usage = fixture.get("response"), fixture.get("usage") or {}
         self.span.set_attribute("gen_ai.output.messages", attr_value(messages))
         if response is not None:

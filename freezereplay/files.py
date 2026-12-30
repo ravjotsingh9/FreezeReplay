@@ -18,7 +18,7 @@ class InputError(ValueError):
     """An input file is missing, is not JSON, or is not the expected kind of file."""
 
 
-class StrictYaml:
+class StrictYaml(yaml.composer.Composer):
     """Part of a YAML loader. It refuses valid YAML that would silently drop a line of the file."""
 
     multiline_styles: tuple[str, ...] = ()
@@ -52,6 +52,7 @@ def read_yaml(text: str, loader: type) -> Any:
     try:
         return loader(text).get_single_data()
     except yaml.MarkedYAMLError as exc:
+        assert exc.problem is not None and exc.problem_mark is not None  # PyYAML sets both.
         # The name of an alias or a tag can be a value that starts with ``*`` or ``!``.
         problem = re.sub(r"\b(alias|tag|handle) .*", r"\1", exc.problem.removeprefix("but "), flags=re.DOTALL)
         raise ValueError(f"invalid YAML on line {exc.problem_mark.line + 1}: {problem}") from None
