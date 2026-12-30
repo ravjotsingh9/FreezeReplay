@@ -26,8 +26,16 @@ from freezereplay.replay import active_session
 _CREDENTIAL = re.compile(r"(^|_)(auth|credentials?|key|password|secret|token)(_|$)")
 _NOT_CREDENTIALS = {"prompt_cache_key"}
 _NO_STREAMING = "streaming is not supported"
-# How the SDKs send a request, not what is asked.
-_TRANSPORT = {"extra_headers", "extra_query", "stream", "stream_options", "timeout"}
+# How the SDKs send a request, and labels on it. They do not change what is asked. The LiteLLM adapter has its own list.
+_NOT_COMPARED = {
+    "extra_headers",
+    "extra_query",
+    "metadata",
+    "stream",
+    "stream_options",
+    "timeout",
+    "workspace_id",
+}
 # Other methods that ask the model. They do not go through ``create``, so a check would miss them.
 _OTHER_CALLS = ("parse", "stream", "with_raw_response", "with_streaming_response")
 

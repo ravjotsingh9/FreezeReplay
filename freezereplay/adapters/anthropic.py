@@ -10,7 +10,7 @@ from typing import Any
 
 from freezereplay.adapters._common import _get_attr
 from freezereplay.adapters._model_call import (
-    _TRANSPORT,
+    _NOT_COMPARED,
     ClientProxy,
     ModelCall,
     ResourceProxy,
@@ -42,7 +42,7 @@ def _older_response(model: str, content: list[Any], usage: Mapping[str, Any]) ->
 
 class _Messages(ResourceProxy):
     def _call(self, request: Mapping[str, Any]) -> Any:
-        return model_call("anthropic", self._provider, request, skipped=_TRANSPORT, attributes=_ATTRIBUTES)
+        return model_call("anthropic", self._provider, request, skipped=_NOT_COMPARED, attributes=_ATTRIBUTES)
 
     def _record(self, call: ModelCall, response: Any) -> Any:
         return call.record(response, _split, ("input_tokens", "output_tokens"))

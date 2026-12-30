@@ -10,7 +10,7 @@ from typing import Any
 
 from freezereplay.adapters._common import _get_attr
 from freezereplay.adapters._model_call import (
-    _TRANSPORT,
+    _NOT_COMPARED,
     ClientProxy,
     ModelCall,
     ResourceProxy,
@@ -56,7 +56,7 @@ class _Completions(ResourceProxy):
         if _is_unset(request.get("max_tokens")) and isinstance(request.get("max_completion_tokens"), int):
             # OpenTelemetry has one name for both. The own name is stored too, because models can refuse one of them.
             request = {**request, "max_tokens": request["max_completion_tokens"]}
-        return model_call("openai", self._provider, request, skipped=_TRANSPORT, attributes=attributes)
+        return model_call("openai", self._provider, request, skipped=_NOT_COMPARED, attributes=attributes)
 
     def _record(self, call: ModelCall, response: Any) -> Any:
         return call.record(response, _split, ("prompt_tokens", "completion_tokens"))

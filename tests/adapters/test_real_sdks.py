@@ -31,6 +31,8 @@ IGNORED = {
     "extra_headers",  # How the request is sent, not what is asked.
     "extra_query",
     "timeout",
+    "workspace_id",
+    "metadata",  # Labels, which do not change the answer.
 }
 
 
@@ -420,13 +422,21 @@ def test_a_setting_that_is_not_given_is_the_same_as_none(server: Server, openai_
 
 
 @pytest.mark.parametrize("ask", [ask_openai, ask_anthropic])
-def test_how_a_request_is_sent_is_not_recorded(
+def test_labels_and_how_a_request_is_sent_are_not_recorded(
     ask: Callable[..., str], server: Server, openai_client: Any, anthropic_client: Any, tmp_path: Path
 ) -> None:
     client = openai_client if ask is ask_openai else anthropic_client
     server.replies = [completion() if ask is ask_openai else message()]
-    sent = {"extra_headers": {"X-Custom": "plain-value"}, "extra_query": {"trace": "plain-value"}, "timeout": 5}
+    sent: dict[str, Any] = {
+        "extra_headers": {"X-Custom": "plain-value"},
+        "extra_query": {"trace": "plain-value"},
+        "metadata": {"user_id": "plain-value"},
+        "timeout": 5,
+    }
+    if ask is ask_anthropic:
+        sent["workspace_id"] = "plain-value"
     frozen = record(tmp_path / "frozen.json", lambda task: ask(client, **sent))
+    assert server.bodies[0]["metadata"] == sent["metadata"]  # The live call still has them.
     assert "plain-value" not in frozen.read_text(encoding="utf-8")
     assert verdict_kind(frozen, lambda task: ask(client)) is None
 
@@ -520,19 +530,16 @@ def test_swapping_the_two_openai_token_limits_fails_the_check(
 
 
 def test_a_setting_that_changes_on_each_run_can_be_allowed(server: Server, openai_client: Any, tmp_path: Path) -> None:
-    def agent(task: dict[str, Any], run_id: str = "1", team: str = "a") -> str:
-        return ask_openai(openai_client, metadata={"run_id": run_id, "team": team})
+    def agent(task: dict[str, Any], user: str = "1", effort: str = "low") -> str:
+        return ask_openai(openai_client, user=user, reasoning_effort=effort)
 
     server.replies = [completion()]
     frozen = record(tmp_path / "frozen.json", agent)
     policy = tmp_path / "policy.json"
-    allowed = {
-        "schema_version": "freezereplay.policy.v1",
-        "allowed_changed_fields": ["gen_ai.request.metadata.run_id"],
-    }
+    allowed = {"schema_version": "freezereplay.policy.v1", "allowed_changed_fields": ["gen_ai.request.user"]}
     policy.write_text(json.dumps(allowed), encoding="utf-8")
-    assert freezereplay.check(frozen, agent=lambda task: agent(task, run_id="2"), policy=policy)["verdict"] == "pass"
-    assert freezereplay.check(frozen, agent=lambda task: agent(task, team="b"), policy=policy)["verdict"] == "fail"
+    assert freezereplay.check(frozen, agent=lambda task: agent(task, user="2"), policy=policy)["verdict"] == "pass"
+    assert freezereplay.check(frozen, agent=lambda task: agent(task, effort="high"), policy=policy)["verdict"] == "fail"
 
 
 @pytest.mark.parametrize("ask", [ask_openai, ask_anthropic])
