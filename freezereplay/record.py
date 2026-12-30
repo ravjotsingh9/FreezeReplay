@@ -27,7 +27,7 @@ from freezereplay.tokens import token_totals, walk_all_calls
 
 SCHEMA_VERSION = "freezereplay.run.v1"
 DEFAULT_OUT = Path("runs") / "live.json"
-# Set on a tool call to say why its arguments or result could not be stored.
+# Set on a call to say why it could not be stored.
 NOT_RECORDED = "freezereplay.not_recorded"
 TEXT = "text"
 JSON = "json"

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from freezereplay.files import InputError, read_json
-from freezereplay.path import CALL_LISTS, LLM, call_kind, freeze_path, path_roots, walk_calls
+from freezereplay.path import CALL_LISTS, LLM, RESPONSE, call_kind, freeze_path, path_roots, walk_calls
 from freezereplay.record import DEFAULT_OUT, NOT_RECORDED, decode_attribute
 from freezereplay.record import SCHEMA_VERSION as RUN_SCHEMA
 from freezereplay.redact import Redactor, Rules, write_checked
@@ -55,6 +55,7 @@ def extract_frozen_run(run: dict[str, Any]) -> dict[str, Any]:
                         "input_tokens": attrs.get("gen_ai.usage.input_tokens"),
                         "output_tokens": attrs.get("gen_ai.usage.output_tokens"),
                     },
+                    **({"response": decode_attribute(span, RESPONSE)} if RESPONSE in attrs else {}),
                 }
             )
         else:
@@ -86,10 +87,12 @@ def _require_values(run: dict[str, Any]) -> None:
     for span in walk_calls((run.get("trace") or {}).get("roots") or []):
         reason = span["attributes"].get(NOT_RECORDED)
         if reason:
-            raise InputError(
-                f"{span.get('name')} cannot be recorded ({reason}). "
-                "Use text, numbers, lists, and objects with text keys for a tool's arguments and result"
+            advice = (
+                ""
+                if call_kind(span) == LLM
+                else (". Use text, numbers, lists, and objects with text keys for a tool's arguments and result")
             )
+            raise InputError(f"{span.get('name')} cannot be recorded ({reason}){advice}")
 
 
 def _require_calls(frozen: dict[str, Any]) -> None:

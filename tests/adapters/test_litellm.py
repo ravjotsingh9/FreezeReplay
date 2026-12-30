@@ -223,7 +223,6 @@ def test_the_response_is_the_same_in_replay(finish: str, expected: str, gemini: 
     assert_passes(record(tmp_path / "frozen.json", agent), agent)
     live, replayed = seen
     assert live.choices[0].finish_reason == replayed.choices[0].finish_reason == expected
-    assert replayed.choices[0].provider_specific_fields == {"native_finish_reason": finish}
     assert isinstance(replayed, litellm.ModelResponse)
     assert replayed.model_dump(mode="json") == live.model_dump(mode="json")
     assert replayed.usage.prompt_tokens_details.cached_tokens == 4
@@ -285,10 +284,9 @@ def test_an_agent_that_drops_the_signature_fails(gemini: Gemini, tmp_path: Path)
     """Gemini 3 refuses such a request, so a check that passes would hide a broken agent."""
 
     def without_signature(message: Any) -> dict[str, Any]:
-        calls = [
-            {"id": call.id, "type": "function", "function": call.function.model_dump()} for call in message.tool_calls
-        ]
-        return {"role": "assistant", "content": message.content, "tool_calls": calls}
+        plain = message.model_dump(exclude_none=True)
+        assert plain["tool_calls"][0].pop("provider_specific_fields") == {"thought_signature": SIGNATURE}
+        return plain
 
     gemini.replies = two_tool_calls()
     frozen = record(tmp_path / "frozen.json", tool_agent(lambda message: message))

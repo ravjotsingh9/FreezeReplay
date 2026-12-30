@@ -42,7 +42,7 @@ FreezeReplay is not on PyPI yet, and no release is tagged. Install it from Git. 
 pip install "git+https://github.com/ravjotsingh9/FreezeReplay.git"
 ```
 
-Wrap your LLM client (`freezereplay.openai.wrap` or `freezereplay.anthropic.wrap`), decorate your tools with `@freezereplay.tool`, and check against a frozen recording:
+Wrap your LLM client (`freezereplay.openai.wrap`, `freezereplay.anthropic.wrap`, or `freezereplay.litellm.wrap` for Gemini and others), decorate your tools with `@freezereplay.tool`, and check against a frozen recording:
 
 ```python
 import freezereplay
@@ -72,14 +72,14 @@ assert verdict["verdict"] == "pass"
 To record and freeze in one step, call `freezereplay.check(..., update=True)`.
 
 
-The [guide](docs/guide.md) has full OpenAI and custom OpenTelemetry examples, and notes on Anthropic and async agents.
+The [guide](docs/guide.md) has full OpenAI and custom OpenTelemetry examples, and notes on Anthropic, Gemini through LiteLLM, and async agents.
 
 ## Limits
 
 - It does not judge whether an answer is good or correct.
 - It does not predict how a live model will respond to a changed prompt.
 - It does not run or test your tools during a check. Tool results come from the recording. A call that a background thread makes after the check has ended runs live.
-- It does not block network access. It replays only `chat.completions.create` on a client from `freezereplay.openai.wrap`, `messages.create` on a client from `freezereplay.anthropic.wrap`, `@freezereplay.tool` functions, and calls served through `active_session()`. Other methods of a wrapped client, such as `responses.create`, go to the live API.
+- It does not block network access. It replays only `chat.completions.create` on a client from `freezereplay.openai.wrap`, `messages.create` on a client from `freezereplay.anthropic.wrap`, `completion` and `acompletion` on `freezereplay.litellm.wrap(litellm)`, `@freezereplay.tool` functions, and calls served through `active_session()`. Other methods of a wrapped client, such as `responses.create`, go to the live API.
 - It does not support streaming responses (`stream=True`) in the wrapped clients.
 - A passing check shows only that the agent repeats one recorded run. It says nothing about other inputs.
 - Redaction cannot find every secret or all personal data. Review each frozen recording before you commit it.

@@ -14,9 +14,15 @@ from freezereplay.tokens import LLM, TOOL, call_kind, walk_calls, walk_spans
 
 CALL_LISTS = {LLM: "llm_calls", TOOL: "tool_calls"}
 
+# The model's response without its messages, for an adapter that rebuilds the whole response.
+RESPONSE = "freezereplay.response"
 # Where each recorded value sits on its span.
 PAYLOADS = {
-    LLM: {"gen_ai.input.messages": "input_messages", "gen_ai.output.messages": "output_messages"},
+    LLM: {
+        "gen_ai.input.messages": "input_messages",
+        "gen_ai.output.messages": "output_messages",
+        RESPONSE: "response",
+    },
     TOOL: {"gen_ai.tool.call.arguments": "arguments", "gen_ai.tool.call.result": "result"},
 }
 USAGE = {
