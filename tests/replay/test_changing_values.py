@@ -645,7 +645,11 @@ def test_a_redacted_value_and_a_date_in_one_text(tmp_path: Path) -> None:
 
 # --- The result ---
 
+# It reads the dates from a file. Python could take a changed agent.py from its cache, if the size and second are the same.
 COMMAND_AGENT = """
+import json
+from pathlib import Path
+
 import freezereplay
 
 @freezereplay.tool
@@ -653,7 +657,7 @@ def save(days):
     return "saved"
 
 def run_agent(task):
-    save({days!r})
+    save(json.loads(Path("days.json").read_text(encoding="utf-8")))
     return "Done."
 """
 
@@ -663,12 +667,13 @@ def command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Capt
     """Records an agent that saves some dates, and runs the command on one that saves others."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "frozen").mkdir()
+    write_agent(tmp_path, "task-1", COMMAND_AGENT)
 
     def run(before: list[str], after: list[str], *options: str, rules: str = "changing_values: [date]\n") -> str:
         (tmp_path / "freezereplay.yaml").write_text(rules, encoding="utf-8")
-        write_agent(tmp_path, "task-1", COMMAND_AGENT.format(days=before))
+        (tmp_path / "days.json").write_text(json.dumps(before), encoding="utf-8")
         assert main(["check", "--update"]) == 0
-        write_agent(tmp_path, "task-1", COMMAND_AGENT.format(days=after))
+        (tmp_path / "days.json").write_text(json.dumps(after), encoding="utf-8")
         capsys.readouterr()
         main(["check", *options])
         return capsys.readouterr().out
