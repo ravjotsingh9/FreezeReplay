@@ -1,7 +1,7 @@
 include LICENSE README.md CONTRIBUTING.md SECURITY.md CHANGELOG.md requirements.txt
-include .github/workflows/freezereplay-check.yml
+include .github/workflows/*.yml
 recursive-include docs *.md
-recursive-include examples *.py *.yaml *.json *.md requirements.txt
+recursive-include examples Dockerfile *.py *.yaml *.json *.md requirements.txt
 recursive-include tests *.py *.json *.yaml
 global-exclude __pycache__ *.py[cod]
 prune examples/*/runs

@@ -105,7 +105,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install the package and HolmesGPT
-        run: pip install . -r examples/holmesgpt/requirements.txt
+        run: pip install . pytest -r examples/holmesgpt/requirements.txt
 
       - name: Replay the HolmesGPT recording
         # Needs no API key. `shell: bash` turns on pipefail, so a failing check is not hidden by tee.
@@ -116,3 +116,8 @@ jobs:
           freezereplay check --agent-config examples/holmesgpt/freezereplay.agent.yaml --out /tmp/holmesgpt-replay.json 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+      - name: Test the example
+        # After the replay, so that a failing test does not hide its result.
+        if: ${{ !cancelled() }}
+        run: pytest -q -o pythonpath= examples/holmesgpt/tests
