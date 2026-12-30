@@ -1,0 +1,39 @@
+name: HolmesGPT cluster test
+
+# Makes the incident in a real cluster, and records HolmesGPT with a local stand-in for Gemini. Needs no key.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - examples/holmesgpt/**
+      - .github/workflows/holmesgpt-cluster.yml
+      - .github/workflows/record-holmesgpt.yml
+
+permissions:
+  contents: read
+
+jobs:
+  holmesgpt-cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the package and HolmesGPT
+        run: pip install . pytest -r examples/holmesgpt/requirements.txt
+
+      - name: Record and replay with a real cluster
+        run: pytest -q -o pythonpath= examples/holmesgpt/cluster_tests
+
+      - name: Keep the recording
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stand-in-recording
+          path: examples/holmesgpt/runs/frozen.json
+          retention-days: 3

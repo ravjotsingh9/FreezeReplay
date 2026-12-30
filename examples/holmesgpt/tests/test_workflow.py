@@ -1,0 +1,90 @@
+"""Who can start a live recording, and which step can read the API key."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import pytest
+import yaml
+from conftest import EXAMPLE
+
+WORKFLOW = EXAMPLE.parents[1] / ".github" / "workflows" / "record-holmesgpt.yml"
+OWNER_ONLY = (
+    "github.actor == github.repository_owner",
+    "github.triggering_actor == github.repository_owner",
+    "github.ref == 'refs/heads/main'",
+)
+
+
+@pytest.fixture
+def workflow() -> dict[Any, Any]:
+    # BaseLoader keeps the key `on` as text.
+    return yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+
+
+def index(steps: list[dict[str, Any]], text: str) -> int:
+    found = [number for number, step in enumerate(steps) if text in step.get("run", "")]
+    assert len(found) == 1, f"steps that run {text!r}: {found}"
+    return found[0]
+
+
+def test_it_starts_only_by_hand(workflow) -> None:
+    assert workflow["on"] in ("workflow_dispatch", {"workflow_dispatch": ""})
+
+
+def test_it_runs_only_for_the_owner_on_main(workflow) -> None:
+    condition = workflow["jobs"]["record"]["if"]
+    assert "||" not in condition
+    assert [part.strip() for part in condition.split("&&")] == list(OWNER_ONLY)
+    assert workflow["jobs"]["publish"]["needs"] == "record"
+    assert "if" not in workflow["jobs"]["publish"]
+
+
+def test_it_uses_the_protected_environment(workflow) -> None:
+    environments = {name: job.get("environment") for name, job in workflow["jobs"].items()}
+    assert environments == {"record": "holmesgpt-recording", "publish": None}
+
+
+def test_only_one_step_can_read_the_key(workflow) -> None:
+    readers = [
+        (name, step["name"])
+        for name, job in workflow["jobs"].items()
+        for step in job["steps"]
+        if "secrets" in yaml.dump(step)
+    ]
+    assert len(readers) == 1
+    # No other place in the file, such as the variables of a job, reads a secret.
+    assert len(re.findall(r"\bsecrets\b", yaml.dump(workflow))) == 1
+    steps = workflow["jobs"]["record"]["steps"]
+    assert steps[index(steps, "holmes_agent.py")]["env"] == {"GEMINI_API_KEY": "${{ secrets.GEMINI_API_KEY }}"}
+
+
+def test_the_job_with_the_key_cannot_write_to_the_repository(workflow) -> None:
+    assert workflow["permissions"] == {}
+    assert workflow["jobs"]["record"]["permissions"] == {"contents": "read"}
+    assert workflow["jobs"]["publish"]["permissions"] == {"contents": "write"}
+    checkout = workflow["jobs"]["record"]["steps"][0]
+    assert checkout["with"]["persist-credentials"] == "false"
+
+
+def test_the_recording_is_checked_before_it_leaves_the_job(workflow) -> None:
+    steps = workflow["jobs"]["record"]["steps"]
+    upload = [number for number, step in enumerate(steps) if "upload-artifact" in step.get("uses", "")]
+    order = [
+        index(steps, "incident.py start"),
+        index(steps, "holmes_agent.py"),
+        index(steps, "check_recording.py"),
+        index(steps, "incident.py delete"),
+        index(steps, "freezereplay check"),
+        *upload,
+    ]
+    assert len(upload) == 1
+    assert order == sorted(order)
+    assert not [step["name"] for step in steps if "continue-on-error" in step]
+
+
+def test_every_action_is_pinned(workflow) -> None:
+    used = [step["uses"] for job in workflow["jobs"].values() for step in job["steps"] if "uses" in step]
+    assert used
+    assert [action for action in used if not re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", action)] == []
