@@ -6,6 +6,7 @@ LiteLLM sends its requests to a server on this machine that answers in the forma
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 import os
@@ -58,10 +59,11 @@ class Gemini:
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 outer.requests.append({"path": self.path, "body": body})
-                reply = json.dumps(outer.replies.pop(0))
+                answer = outer.replies.pop(0)
+                reply = json.dumps(answer)
                 streamed = "streamGenerateContent" in self.path
                 data = (f"data: {reply}\n\n" if streamed else reply).encode()
-                self.send_response(200)
+                self.send_response(answer.get("error", {}).get("code", 200))
                 self.send_header("Content-Type", "text/event-stream" if streamed else "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -292,6 +294,53 @@ def test_an_agent_that_drops_the_signature_fails(gemini: Gemini, tmp_path: Path)
     frozen = record(tmp_path / "frozen.json", tool_agent(lambda message: message))
     verdict = freezereplay.check(frozen, agent=tool_agent(without_signature))
     assert verdict["first_drift"]["kind"] == "frozen_run_miss"
+
+
+def test_an_unchanged_agent_passes_although_litellm_edits_its_tools(tmp_path: Path) -> None:
+    """LiteLLM 1.103 removes ``additionalProperties`` from the tools it is given for Gemini, in place."""
+
+    def completion(**kwargs: Any) -> Any:
+        del kwargs["tools"][0]["function"]["parameters"]["additionalProperties"]
+        kwargs["messages"][0]["content"] = "edited"
+        return litellm.ModelResponse(choices=[{"message": {"role": "assistant", "content": "Hello"}}])
+
+    def agent(task: dict[str, Any]) -> str:
+        parameters = {"type": "object", "properties": {}, "additionalProperties": False}
+        tools = [{"type": "function", "function": {"name": "get_time", "parameters": parameters}}]
+        messages = [{"role": "user", "content": "Hi"}]
+        client = freezereplay.litellm.wrap(SimpleNamespace(completion=completion))
+        for _ in range(2):
+            response = client.completion(model=MODEL, messages=messages, tools=tools)
+        return response.choices[0].message.content
+
+    assert_passes(record(tmp_path / "frozen.json", agent), agent)
+
+
+def test_an_unchanged_agent_that_retried_a_failed_call_passes(gemini: Gemini, tmp_path: Path) -> None:
+    def agent(task: dict[str, Any]) -> str:
+        try:
+            return ask(task)
+        except litellm.RateLimitError:
+            return ask(task)
+
+    gemini.replies = [{"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}}, reply(TEXT)]
+    frozen = record(tmp_path / "frozen.json", agent)
+    assert len(gemini.requests) == 2
+    assert_passes(frozen, agent)
+
+
+def test_an_agent_that_gave_up_on_a_failed_call_is_not_run_live(gemini: Gemini, tmp_path: Path) -> None:
+    """The failure is not recorded, so the check cannot repeat it. It has to fail, not to guess."""
+
+    def agent(task: dict[str, Any]) -> str:
+        with contextlib.suppress(litellm.RateLimitError):
+            ask(task, max_tokens=5)
+        return ask(task)
+
+    gemini.replies = [{"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}}, reply(TEXT)]
+    frozen = record(tmp_path / "frozen.json", agent)
+    assert freezereplay.check(frozen, agent=agent)["verdict"] == "fail"
+    assert len(gemini.requests) == 2
 
 
 # --- Other ways to call it ---

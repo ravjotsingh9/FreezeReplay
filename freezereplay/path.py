@@ -66,7 +66,12 @@ def path_roots(roots: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _path_node(node: dict[str, Any]) -> dict[str, Any] | None:
-    if call_kind(node):
+    kind = call_kind(node)
+    if kind == LLM and node.get("status") == "ERROR" and "gen_ai.output.messages" not in (node["attributes"] or {}):
+        # The model gave no answer, such as after a rate limit. Replay has nothing to return for it, and an
+        # agent that tried again gets the answer of the next call.
+        return None
+    if kind:
         return {**_path_attributes(node), "children": []}
     children = [child for child in map(_path_node, node.get("children") or []) if child]
     return {**_path_attributes(node), "children": children} if children else None
