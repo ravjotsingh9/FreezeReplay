@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -80,6 +82,20 @@ def test_a_failure_of_sregym_is_a_clear_error(run: Run, cluster: Replace, exampl
     assert "failed with exit code 2" in result.stderr
     assert "Traceback" not in result.stderr
     assert calls["kubectl"].read_text() == ""
+
+
+def test_a_process_that_sregym_leaves_is_stopped(run: Run, cluster: Replace, example: Path, tmp_path: Path) -> None:
+    left = tmp_path / "left"
+    cluster(VISIBLE["sregym-memory-quota"], uv=f'sleep 60 > /dev/null 2>&1 & echo $! > "{left}"')
+    result = run(example / "incident.py", "start", "sregym-memory-quota", "--timeout", "5")
+    assert result.returncode == 0, result.stderr
+    process = left.read_text().strip()
+    deadline = time.monotonic() + 5
+    while state := subprocess.run(["ps", "-o", "stat=", "-p", process], capture_output=True, text=True).stdout:
+        if state.startswith("Z"):
+            break
+        assert time.monotonic() < deadline, f"process {process} still runs"
+        time.sleep(0.1)
 
 
 def test_an_unknown_case_is_refused_before_anything_starts(run: Run, cluster: Replace, example: Path) -> None:

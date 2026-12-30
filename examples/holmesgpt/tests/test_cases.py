@@ -14,7 +14,6 @@ from gemini_stand_in import gemini_stand_in
 
 # Remove a case from here in the pull request that adds its recording.
 NOT_RECORDED_YET = {"sregym-memory-quota", "sregym-wrong-pods", "sregym-stuck-jobs"}
-SREGYM_CASES = [name for name, case in CASES.items() if case.problem]
 TOOLS = ("kubernetes_jq_query", "kubernetes_tabular_query", "kubernetes_count", "fetch_pod_logs", "kubectl", "jq")
 # Words that would give the fault away.
 FAULTS = {
@@ -78,6 +77,33 @@ def test_an_answer_check_accepts_only_the_answer_of_its_case(name: str) -> None:
     assert not CASES[name].accepts(CASES[name].prompt)
 
 
+@pytest.mark.parametrize(
+    ("name", "answer"),
+    [
+        ("sregym-memory-quota", "New search pods are blocked by the quota: `must specify memory`."),
+        ("sregym-memory-quota", "The quota needs memory requests, but these are missing in the search deployment."),
+        ("sregym-wrong-pods", "The Service selects pods by service-route=frontend, which the search pods also have."),
+        ("sregym-wrong-pods", "The search pod has the label of the frontend, so it gets traffic on a closed port."),
+        ("sregym-stuck-jobs", "The fluent-bit-sidecar keeps running after the archiver is done."),
+        ("sregym-stuck-jobs", "The sidecar does not exit when the main container completes."),
+    ],
+)
+def test_other_words_for_the_right_cause_pass(name: str, answer: str) -> None:
+    assert CASES[name].accepts(answer)
+
+
+@pytest.mark.parametrize(
+    ("name", "answer"),
+    [
+        ("sregym-memory-quota", "The 1Gi quota is used up by other pods. Raise it to 4Gi to start the search pods."),
+        ("sregym-wrong-pods", "The frontend pod is overloaded by requests from search."),
+        ("sregym-stuck-jobs", "The archiver cannot reach the fluent-bit-sidecar, so the jobs hang."),
+    ],
+)
+def test_a_wrong_cause_is_refused(name: str, answer: str) -> None:
+    assert not CASES[name].accepts(answer)
+
+
 def test_sregym_is_pinned_to_a_full_commit() -> None:
     assert len(SREGYM_COMMIT) == 40
     assert set(SREGYM_COMMIT) <= set("0123456789abcdef")
@@ -109,10 +135,11 @@ def check(run: Run, example: Path, frozen: Path, tmp_path: Path):
     return run("-m", "freezereplay", "check", "--agent-config", config, "--frozen", frozen, "--out", out)
 
 
-@pytest.mark.parametrize("name", SREGYM_CASES)
 def test_a_changed_prompt_or_a_removed_tool_fails_the_check(
-    run: Run, recorded: Callable[[str], Path], example: Path, tmp_path: Path, name: str
+    run: Run, recorded: Callable[[str], Path], example: Path, tmp_path: Path
 ) -> None:
+    # One case is enough, because the prompt is read and compared in the same way for all of them.
+    name = "sregym-wrong-pods"
     frozen = recorded(name)
     assert CASES[name].prompt in frozen.read_text()
     result = check(run, example, frozen, tmp_path)

@@ -94,7 +94,7 @@ def test_an_answer_without_the_memory_problem_is_refused(check: Check, answer: s
 
 def test_the_answer_is_checked_for_the_case_of_the_run(check: Check) -> None:
     calls = (span("chat"), tool(), span("chat"))
-    quota = "The ResourceQuota rejects the search pods."
+    quota = "The ResourceQuota rejects the search pods, which do not declare memory."
     assert check(*calls, answer=quota, task="sregym-memory-quota").returncode == 0
     result = check(*calls, task="sregym-memory-quota")
     assert result.returncode == 1

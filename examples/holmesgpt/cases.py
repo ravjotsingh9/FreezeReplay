@@ -32,6 +32,13 @@ class Case:
 
 
 _TASK = "Investigate the root cause using your tools and recommend a remediation."
+# Something is not set, or has to be: "must specify memory", "no memory limits", "requests are missing".
+_NOT_SET = (
+    r"must (specify|declare|define|set)"
+    r"|(\b(not|no|without|missing|lacks?|lacking|omits?|fails? to|requires?)|n't)\b[^.\n]{0,60}"
+    r"\b(specif\w*|declar\w*|defin\w*|requests?|limits?)\b"
+    r"|\b(requests?|limits?)\b[^.\n]{0,40}\b(missing|undefined|unset|not (set|specified|declared|defined))\b"
+)
 _IN_HOTEL = ("-n", "hotel-reservation", "-o")
 
 CASES = {
@@ -47,8 +54,8 @@ CASES = {
     "sregym-memory-quota": Case(
         task_id="sregym-memory-quota",
         prompt=f"Alert: the search deployment in hotel-reservation has no available pods. {_TASK}",
-        cause="the quota that rejects the search pods",
-        answer=("quota", r"\bsearch\b"),
+        cause="the quota that rejects search pods without a memory setting",
+        answer=("quota", r"\bsearch\b", _NOT_SET),
         problem="namespace_memory_limit",
         symptom=(
             *("get", "deployment", "search", *_IN_HOTEL),
@@ -63,7 +70,7 @@ CASES = {
             f"All pods are running. {_TASK}"
         ),
         cause="the selector that also matches the search pods",
-        answer=("selector", r"\bsearch\b"),
+        answer=(r"\bselect(or|s|ing)?\b|service-route|\blabel", r"\bsearch\b"),
         problem="service_wrong_pod_selection_hotel_reservation",
         symptom=("get", "endpoints", "frontend", *_IN_HOTEL, "jsonpath={.subsets[*].addresses[*].targetRef.name}"),
         symptom_pattern=r"\bsearch-",
@@ -75,7 +82,11 @@ CASES = {
             f"and more of them are active every minute. {_TASK}"
         ),
         cause="the sidecar that keeps the jobs from completing",
-        answer=(r"sidecar|fluent-bit", r"\bjobs?\b"),
+        answer=(
+            "sidecar|fluent-bit",
+            r"\bnever\b|(keeps?|still|continues) (on )?running|runs? (forever|indefinitely|continuously)|long-running"
+            r"|\b(not|n't) (\w+ )?(exit|terminate|stop|finish)",
+        ),
         problem="cronjob_sidecar_blocks_completion_hotel_reservation",
         # A new job starts every minute, so with three active jobs one has been active for two minutes.
         symptom=("get", "jobs", *_IN_HOTEL, "jsonpath={range .items[*]}{.metadata.name}={.status.active} {end}"),

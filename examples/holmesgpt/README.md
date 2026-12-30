@@ -24,7 +24,7 @@ To add a case:
 1. Describe it in `cases.py`. The prompt gives only what an engineer on call would see.
 2. Add its agent config to `agents/`, and its name to the choices in `record-holmesgpt.yml`.
 3. Add its words and a right answer to `tests/test_cases.py`, and list it there under `NOT_RECORDED_YET`.
-4. Look in the cluster for names that give the fault away. `incident.py` deletes the `sregym` namespace. Image names still show that the application comes from SREGym, but not which fault it has.
+4. Look in the cluster for names that give the fault away. `incident.py` deletes the `sregym` namespace. Some other names, such as those of images and roles, still show that the application comes from SREGym, but not which fault it has.
 5. After the change is on `main`, record the case, remove it from `NOT_RECORDED_YET`, and open a pull request with the recording.
 
 ## Setup
@@ -91,7 +91,7 @@ python incident.py delete
 freezereplay check
 ```
 
-For another case, give its name to `incident.py start` and `holmes_agent.py`, and its config from `agents/` to `freezereplay freeze` and `freezereplay check` with `--agent-config`. SREGym also needs Git, [uv](https://docs.astral.sh/uv/), and Helm 4. On Linux, it needs [more inotify limits](https://github.com/SREGym/SREGym/blob/main/kind/README.md#linux-and-wsl2-host-settings) too. `incident.py` downloads SREGym at a fixed commit, and does not give it your API keys.
+For another case, give its name to `incident.py start` and `holmes_agent.py`, its config from `agents/` to `freezereplay freeze` and `freezereplay check` with `--agent-config`, and its file in `frozen/` to `check_recording.py`. SREGym also needs Git, [uv](https://docs.astral.sh/uv/), and Helm 4. On Linux, it needs [more inotify limits](https://github.com/SREGym/SREGym/blob/main/kind/README.md#linux-and-wsl2-host-settings) too. `incident.py` downloads SREGym at a fixed commit, and does not give it your API keys.
 
 The credentials of the temporary cluster are in `runs/kubeconfig`. A live run uses only that file, so it cannot read another cluster that you have access to.
 
