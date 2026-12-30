@@ -5,7 +5,7 @@
     "id": "k8s-checkout-oom",
     "prompt": "Alert: checkout-api pods in prod are in CrashLoopBackOff. Investigate the root cause using your tools and recommend a remediation."
   },
-  "final_answer": "### Incident Investigation Report: `checkout-api` in `prod`\n\n#### Root Cause Analysis\nThe `checkout-api` pods are currently in a `CrashLoopBackOff` state due to **OOMKilled (Out of Memory, Exit Code 137)**:\n1. **Recent Configuration/Feature Change**: Revision 42 (`v2.14.0`) was deployed today at 16:36 UTC with the new configuration `PRELOAD_FULL_CATALOG_CACHE=true`.\n2. **Excessive Memory Consumption**: Upon startup, the service attempts to warm the full product catalog cache containing 480,000 SKUs. \n3. **Resource Exhaustion**: The process memory rapidly climbs past the container's strict memory limit of `256Mi` (reaching 249Mi before hitting 97% heap usage and getting terminated by the cgroup OOM killer).\n\n---\n\n### Remediation Steps\n\n1. **Immediate Mitigation (Rollback)**:\n   Roll back the deployment to the previous stable revision (`revision 41` / `v2.13.4`) where catalog caching was lazy/capped:\n   ```bash\n   kubectl rollout undo deployment/checkout-api -n prod\n   ```\n   *(Alternatively, if your GitOps / CD pipeline manages this, revert the config change setting `PRELOAD_FULL_CATALOG_CACHE=false`).*\n\n2. **Long-Term Fix**:\n   If preloading the full catalog cache is a business requirement for `v2.14.0`, the memory limits must be increased appropriately to accommodate 480,000 SKUs (e.g., increasing `memory_limit` from `256Mi` to at least `512Mi` or `1Gi`), or the caching implementation should be optimized to consume less memory.",
+  "final_answer": "Stand-in answer, not written by a model: checkout-api-78c6d6978f-hdn7h was OOMKilled because it ran out of memory. Its log ends with: loaded 80000 of 480000 products.",
   "llm_calls": [
     {
       "index": 0,
@@ -13,7 +13,7 @@
       "input_messages": [
         {
           "role": "system",
-          "content": "You are HolmesGPT, an SRE incident investigation agent. Use the available tools to check pod status, container logs, and recent deployments before stating your root cause analysis and remediation steps. Call get_pod_status, get_pod_logs, and get_recent_deployments in parallel when you already know the namespace and service."
+          "content": "You are HolmesGPT, an SRE incident investigation agent. Use your tools to find the root cause in the cluster. Do not guess, and do not stop at the first symptom: find out what changed and why it fails. Then state the root cause, the evidence for it, and how to fix it."
         },
         {
           "role": "user",
@@ -27,53 +27,36 @@
           "tool_calls": [
             {
               "index": 0,
-              "provider_specific_fields": {
-                "thought_signature": "EqQBCqEBAVjVB3u5BBf/W/2A6vV66McthNeNlcoXq775Sb5T1F3x828P5D51Ja3afXa8iIuOVwXTQQdLCwW1ke7C0wKpSdyHSCCTTtoxcpwDHgRElsd0l4ObGeKlwiZVmpESD6VvGDhUlauEB/kxWkzckjuyS1xbP7Aea48IT0Zh3ifeZuyaKXA7vq0+CZQ12wsbSmJckQtUNdc7RWT7vkL0SShoczg="
-              },
               "function": {
-                "arguments": "{\"service\": \"checkout-api\", \"namespace\": \"prod\"}",
-                "name": "get_pod_status"
+                "arguments": "{\"namespace\": \"prod\", \"kind\": \"pods\", \"jq_expr\": \".items[] | \\\"\\\\(.metadata.name) \\\\(.status.containerStatuses[0].lastState.terminated.reason // \\\"healthy\\\")\\\"\"}",
+                "name": "kubernetes_jq_query"
               },
-              "id": "call_933883287646767951__thought__EqQBCqEBAVjVB3u5BBf/W/2A6vV66McthNeNlcoXq775Sb5T1F3x828P5D51Ja3afXa8iIuOVwXTQQdLCwW1ke7C0wKpSdyHSCCTTtoxcpwDHgRElsd0l4ObGeKlwiZVmpESD6VvGDhUlauEB/kxWkzckjuyS1xbP7Aea48IT0Zh3ifeZuyaKXA7vq0+CZQ12wsbSmJckQtUNdc7RWT7vkL0SShoczg=",
+              "id": "call_8dca84703e7448128fec56e1bc2a",
               "type": "function"
             },
             {
               "index": 1,
               "function": {
-                "arguments": "{\"pod_name\": \"checkout-api\", \"namespace\": \"prod\"}",
-                "name": "get_pod_logs"
+                "arguments": "{\"namespace\": \"prod\", \"kind\": \"events\", \"jq_expr\": \".items[] | {reason, message, object: .involvedObject.name}\"}",
+                "name": "kubernetes_jq_query"
               },
-              "id": "call_933883287646768170",
-              "type": "function"
-            },
-            {
-              "index": 2,
-              "function": {
-                "arguments": "{\"service\": \"checkout-api\", \"namespace\": \"prod\"}",
-                "name": "get_recent_deployments"
-              },
-              "id": "call_933883287646768389",
+              "id": "call_f8eb5150f2d84ab8a561a75d4bf1",
               "type": "function"
             }
           ],
           "function_call": null,
           "images": [],
-          "thinking_blocks": [],
-          "provider_specific_fields": {
-            "thought_signatures": [
-              "EqQBCqEBAVjVB3u5BBf/W/2A6vV66McthNeNlcoXq775Sb5T1F3x828P5D51Ja3afXa8iIuOVwXTQQdLCwW1ke7C0wKpSdyHSCCTTtoxcpwDHgRElsd0l4ObGeKlwiZVmpESD6VvGDhUlauEB/kxWkzckjuyS1xbP7Aea48IT0Zh3ifeZuyaKXA7vq0+CZQ12wsbSmJckQtUNdc7RWT7vkL0SShoczg="
-            ]
-          }
+          "thinking_blocks": []
         }
       ],
       "usage": {
-        "input_tokens": 407,
-        "output_tokens": 81
+        "input_tokens": 100,
+        "output_tokens": 10
       },
       "response": {
-        "id": "4Tg1a_39D5WvytMPv5WT8Aw",
-        "created": 1798650080,
-        "model": "gemini-3.5-flash-lite",
+        "id": "stand-in-1",
+        "created": 1798666807,
+        "model": "local-stand-in",
         "object": "chat.completion",
         "system_fingerprint": null,
         "choices": [
@@ -86,16 +69,16 @@
           }
         ],
         "usage": {
-          "completion_tokens": 81,
-          "prompt_tokens": 407,
-          "total_tokens": 488,
+          "completion_tokens": 10,
+          "prompt_tokens": 100,
+          "total_tokens": 110,
           "completion_tokens_details": {
-            "text_tokens": 81
+            "text_tokens": 10
           },
           "prompt_tokens_details": {
             "audio_tokens": null,
             "cached_tokens": null,
-            "text_tokens": 407,
+            "text_tokens": null,
             "image_tokens": null,
             "video_tokens": null
           },
@@ -104,8 +87,7 @@
         "vertex_ai_grounding_metadata": [],
         "vertex_ai_url_context_metadata": [],
         "vertex_ai_safety_results": [],
-        "vertex_ai_citation_metadata": [],
-        "service_tier": "default"
+        "vertex_ai_citation_metadata": []
       }
     },
     {
@@ -114,7 +96,7 @@
       "input_messages": [
         {
           "role": "system",
-          "content": "You are HolmesGPT, an SRE incident investigation agent. Use the available tools to check pod status, container logs, and recent deployments before stating your root cause analysis and remediation steps. Call get_pod_status, get_pod_logs, and get_recent_deployments in parallel when you already know the namespace and service."
+          "content": "You are HolmesGPT, an SRE incident investigation agent. Use your tools to find the root cause in the cluster. Do not guess, and do not stop at the first symptom: find out what changed and why it fails. Then state the root cause, the evidence for it, and how to fix it."
         },
         {
           "role": "user",
@@ -125,85 +107,190 @@
           "tool_calls": [
             {
               "index": 0,
-              "provider_specific_fields": {
-                "thought_signature": "EqQBCqEBAVjVB3u5BBf/W/2A6vV66McthNeNlcoXq775Sb5T1F3x828P5D51Ja3afXa8iIuOVwXTQQdLCwW1ke7C0wKpSdyHSCCTTtoxcpwDHgRElsd0l4ObGeKlwiZVmpESD6VvGDhUlauEB/kxWkzckjuyS1xbP7Aea48IT0Zh3ifeZuyaKXA7vq0+CZQ12wsbSmJckQtUNdc7RWT7vkL0SShoczg="
-              },
               "function": {
-                "arguments": "{\"service\": \"checkout-api\", \"namespace\": \"prod\"}",
-                "name": "get_pod_status"
+                "arguments": "{\"namespace\": \"prod\", \"kind\": \"pods\", \"jq_expr\": \".items[] | \\\"\\\\(.metadata.name) \\\\(.status.containerStatuses[0].lastState.terminated.reason // \\\"healthy\\\")\\\"\"}",
+                "name": "kubernetes_jq_query"
               },
-              "id": "call_933883287646767951__thought__EqQBCqEBAVjVB3u5BBf/W/2A6vV66McthNeNlcoXq775Sb5T1F3x828P5D51Ja3afXa8iIuOVwXTQQdLCwW1ke7C0wKpSdyHSCCTTtoxcpwDHgRElsd0l4ObGeKlwiZVmpESD6VvGDhUlauEB/kxWkzckjuyS1xbP7Aea48IT0Zh3ifeZuyaKXA7vq0+CZQ12wsbSmJckQtUNdc7RWT7vkL0SShoczg=",
+              "id": "call_8dca84703e7448128fec56e1bc2a",
               "type": "function"
             },
             {
               "index": 1,
               "function": {
-                "arguments": "{\"pod_name\": \"checkout-api\", \"namespace\": \"prod\"}",
-                "name": "get_pod_logs"
+                "arguments": "{\"namespace\": \"prod\", \"kind\": \"events\", \"jq_expr\": \".items[] | {reason, message, object: .involvedObject.name}\"}",
+                "name": "kubernetes_jq_query"
               },
-              "id": "call_933883287646768170",
-              "type": "function"
-            },
-            {
-              "index": 2,
-              "function": {
-                "arguments": "{\"service\": \"checkout-api\", \"namespace\": \"prod\"}",
-                "name": "get_recent_deployments"
-              },
-              "id": "call_933883287646768389",
+              "id": "call_f8eb5150f2d84ab8a561a75d4bf1",
               "type": "function"
             }
           ],
           "images": [],
-          "thinking_blocks": [],
-          "provider_specific_fields": {
-            "thought_signatures": [
-              "EqQBCqEBAVjVB3u5BBf/W/2A6vV66McthNeNlcoXq775Sb5T1F3x828P5D51Ja3afXa8iIuOVwXTQQdLCwW1ke7C0wKpSdyHSCCTTtoxcpwDHgRElsd0l4ObGeKlwiZVmpESD6VvGDhUlauEB/kxWkzckjuyS1xbP7Aea48IT0Zh3ifeZuyaKXA7vq0+CZQ12wsbSmJckQtUNdc7RWT7vkL0SShoczg="
-            ]
-          }
+          "thinking_blocks": []
         },
         {
-          "tool_call_id": "call_933883287646767951__thought__EqQBCqEBAVjVB3u5BBf/W/2A6vV66McthNeNlcoXq775Sb5T1F3x828P5D51Ja3afXa8iIuOVwXTQQdLCwW1ke7C0wKpSdyHSCCTTtoxcpwDHgRElsd0l4ObGeKlwiZVmpESD6VvGDhUlauEB/kxWkzckjuyS1xbP7Aea48IT0Zh3ifeZuyaKXA7vq0+CZQ12wsbSmJckQtUNdc7RWT7vkL0SShoczg=",
+          "tool_call_id": "call_8dca84703e7448128fec56e1bc2a",
           "role": "tool",
-          "name": "get_pod_status",
-          "content": "Params used for the tool call: {\"service\": \"checkout-api\", \"namespace\": \"prod\"}. The tool call output follows on the next line.\ntool_call_metadata={\"tool_name\": \"get_pod_status\", \"tool_call_id\": \"call_933883287646767951__thought__EqQBCqEBAVjVB3u5BBf/W/2A6vV66McthNeNlcoXq775Sb5T1F3x828P5D51Ja3afXa8iIuOVwXTQQdLCwW1ke7C0wKpSdyHSCCTTtoxcpwDHgRElsd0l4ObGeKlwiZVmpESD6VvGDhUlauEB/kxWkzckjuyS1xbP7Aea48IT0Zh3ifeZuyaKXA7vq0+CZQ12wsbSmJckQtUNdc7RWT7vkL0SShoczg=\"}{\"namespace\":\"prod\",\"service\":\"checkout-api\",\"pods\":[{\"name\":\"checkout-api-7d9f8c6b4-x2k9p\",\"phase\":\"Running\",\"ready\":false,\"restarts\":6,\"state\":\"CrashLoopBackOff\",\"last_termination\":{\"reason\":\"OOMKilled\",\"exit_code\":137,\"finished_at\":\"2026-12-29T16:58:12Z\"},\"resources\":{\"memory_request\":\"128Mi\",\"memory_limit\":\"256Mi\"},\"image\":\"registry.internal/checkout-api:v2.14.0\"},{\"name\":\"checkout-api-7d9f8c6b4-m9q4t\",\"phase\":\"Running\",\"ready\":false,\"restarts\":5,\"state\":\"CrashLoopBackOff\",\"last_termination\":{\"reason\":\"OOMKilled\",\"exit_code\":137,\"finished_at\":\"2026-12-29T16:57:49Z\"},\"resources\":{\"memory_request\":\"128Mi\",\"memory_limit\":\"256Mi\"},\"image\":\"registry.internal/checkout-api:v2.14.0\"}]}"
+          "name": "kubernetes_jq_query",
+          "content": "Params used for the tool call: {\"namespace\": \"prod\", \"kind\": \"pods\", \"jq_expr\": \".items[] | \\\"\\\\(.metadata.name) \\\\(.status.containerStatuses[0].lastState.terminated.reason // \\\"healthy\\\")\\\"\"}. The tool call output follows on the next line.\ntool_call_metadata={\"tool_name\": \"kubernetes_jq_query\", \"tool_call_id\": \"call_8dca84703e7448128fec56e1bc2a\"}{\n  \"total_items_processed\": 3,\n  \"matches_found\": 3,\n  \"results\": [\n    \"checkout-api-78c6d6978f-hdn7h OOMKilled\",\n    \"checkout-api-8695775f65-wpjx7 healthy\",\n    \"checkout-api-8695775f65-zbj9m healthy\"\n  ],\n  \"stderr\": null,\n  \"scope\": {\n    \"resource\": \"pods\",\n    \"api_version\": \"v1\",\n    \"namespace\": \"prod\",\n    \"label_selector\": null,\n    \"field_selector\": null\n  },\n  \"notes\": []\n}"
         },
         {
-          "tool_call_id": "call_933883287646768170",
+          "tool_call_id": "call_f8eb5150f2d84ab8a561a75d4bf1",
           "role": "tool",
-          "name": "get_pod_logs",
-          "content": "Params used for the tool call: {\"pod_name\": \"checkout-api\", \"namespace\": \"prod\"}. The tool call output follows on the next line.\ntool_call_metadata={\"tool_name\": \"get_pod_logs\", \"tool_call_id\": \"call_933883287646768170\"}2026-12-29T16:58:02Z INFO  server: starting checkout-api v2.14.0\n2026-12-29T16:58:03Z INFO  config: PRELOAD_FULL_CATALOG_CACHE=true\n2026-12-29T16:58:04Z INFO  cache: warming full product catalog (480,000 SKUs)\n2026-12-29T16:58:08Z WARN  memory: heap usage at 198Mi / 256Mi (77%)\n2026-12-29T16:58:11Z WARN  memory: heap usage at 249Mi / 256Mi (97%)\n2026-12-29T16:58:12Z FATAL runtime: process killed by cgroup OOM killer (signal 9, exit code 137)"
-        },
-        {
-          "tool_call_id": "call_933883287646768389",
-          "role": "tool",
-          "name": "get_recent_deployments",
-          "content": "Params used for the tool call: {\"service\": \"checkout-api\", \"namespace\": \"prod\"}. The tool call output follows on the next line.\ntool_call_metadata={\"tool_name\": \"get_recent_deployments\", \"tool_call_id\": \"call_933883287646768389\"}{\"namespace\":\"prod\",\"service\":\"checkout-api\",\"revisions\":[{\"revision\":42,\"deployed_at\":\"2026-12-29T16:36:00Z\",\"age_minutes\":22,\"image\":\"registry.internal/checkout-api:v2.14.0\",\"summary\":\"Enable PRELOAD_FULL_CATALOG_CACHE=true to reduce cold-start latency\",\"memory_limit\":\"256Mi\"},{\"revision\":41,\"deployed_at\":\"2026-12-27T14:10:00Z\",\"age_minutes\":3048,\"image\":\"registry.internal/checkout-api:v2.13.4\",\"summary\":\"Previous healthy release (lazy LRU catalog cache capped at 64Mi)\",\"memory_limit\":\"256Mi\"}]}"
+          "name": "kubernetes_jq_query",
+          "content": "Params used for the tool call: {\"namespace\": \"prod\", \"kind\": \"events\", \"jq_expr\": \".items[] | {reason, message, object: .involvedObject.name}\"}. The tool call output follows on the next line.\ntool_call_metadata={\"tool_name\": \"kubernetes_jq_query\", \"tool_call_id\": \"call_f8eb5150f2d84ab8a561a75d4bf1\"}{\n  \"total_items_processed\": 21,\n  \"matches_found\": 21,\n  \"results\": [\n    {\n      \"reason\": \"Scheduled\",\n      \"message\": \"Successfully assigned prod/checkout-api-78c6d6978f-hdn7h to freezereplay-holmesgpt-control-plane\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Pulled\",\n      \"message\": \"Container image \\\"checkout-api:v2.14.0\\\" already present on machine and can be accessed by the pod\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Created\",\n      \"message\": \"Container created\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Started\",\n      \"message\": \"Container started\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Unhealthy\",\n      \"message\": \"Readiness probe failed: Get \\\"http://10.244.0.7:8080/\\\": dial tcp 10.244.0.7:8080: connect: connection refused\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"BackOff\",\n      \"message\": \"Back-off restarting failed container checkout-api in pod checkout-api-78c6d6978f-hdn7h_prod(e51ab9ca-e106-43cd-b02d-b05efd420088)\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"SuccessfulCreate\",\n      \"message\": \"Created pod: checkout-api-78c6d6978f-hdn7h\",\n      \"object\": \"checkout-api-78c6d6978f\"\n    },\n    {\n      \"reason\": \"Scheduled\",\n      \"message\": \"Successfully assigned prod/checkout-api-8695775f65-wpjx7 to freezereplay-holmesgpt-control-plane\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Pulled\",\n      \"message\": \"Container image \\\"checkout-api:v2.13.4\\\" already present on machine and can be accessed by the pod\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Created\",\n      \"message\": \"Container created\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Started\",\n      \"message\": \"Container started\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Unhealthy\",\n      \"message\": \"Readiness probe failed: Get \\\"http://10.244.0.5:8080/\\\": dial tcp 10.244.0.5:8080: connect: connection refused\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Scheduled\",\n      \"message\": \"Successfully assigned prod/checkout-api-8695775f65-zbj9m to freezereplay-holmesgpt-control-plane\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Pulled\",\n      \"message\": \"Container image \\\"checkout-api:v2.13.4\\\" already present on machine and can be accessed by the pod\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Created\",\n      \"message\": \"Container created\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Started\",\n      \"message\": \"Container started\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Unhealthy\",\n      \"message\": \"Readiness probe failed: Get \\\"http://10.244.0.6:8080/\\\": dial tcp 10.244.0.6:8080: connect: connection refused\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"SuccessfulCreate\",\n      \"message\": \"Created pod: checkout-api-8695775f65-wpjx7\",\n      \"object\": \"checkout-api-8695775f65\"\n    },\n    {\n      \"reason\": \"SuccessfulCreate\",\n      \"message\": \"Created pod: checkout-api-8695775f65-zbj9m\",\n      \"object\": \"checkout-api-8695775f65\"\n    },\n    {\n      \"reason\": \"ScalingReplicaSet\",\n      \"message\": \"Scaled up replica set checkout-api-8695775f65 from 0 to 2\",\n      \"object\": \"checkout-api\"\n    },\n    {\n      \"reason\": \"ScalingReplicaSet\",\n      \"message\": \"Scaled up replica set checkout-api-78c6d6978f from 0 to 1\",\n      \"object\": \"checkout-api\"\n    }\n  ],\n  \"stderr\": null,\n  \"scope\": {\n    \"resource\": \"events\",\n    \"api_version\": \"v1\",\n    \"namespace\": \"prod\",\n    \"label_selector\": null,\n    \"field_selector\": null\n  },\n  \"notes\": []\n}"
         }
       ],
       "output_messages": [
         {
-          "content": "### Incident Investigation Report: `checkout-api` in `prod`\n\n#### Root Cause Analysis\nThe `checkout-api` pods are currently in a `CrashLoopBackOff` state due to **OOMKilled (Out of Memory, Exit Code 137)**:\n1. **Recent Configuration/Feature Change**: Revision 42 (`v2.14.0`) was deployed today at 16:36 UTC with the new configuration `PRELOAD_FULL_CATALOG_CACHE=true`.\n2. **Excessive Memory Consumption**: Upon startup, the service attempts to warm the full product catalog cache containing 480,000 SKUs. \n3. **Resource Exhaustion**: The process memory rapidly climbs past the container's strict memory limit of `256Mi` (reaching 249Mi before hitting 97% heap usage and getting terminated by the cgroup OOM killer).\n\n---\n\n### Remediation Steps\n\n1. **Immediate Mitigation (Rollback)**:\n   Roll back the deployment to the previous stable revision (`revision 41` / `v2.13.4`) where catalog caching was lazy/capped:\n   ```bash\n   kubectl rollout undo deployment/checkout-api -n prod\n   ```\n   *(Alternatively, if your GitOps / CD pipeline manages this, revert the config change setting `PRELOAD_FULL_CATALOG_CACHE=false`).*\n\n2. **Long-Term Fix**:\n   If preloading the full catalog cache is a business requirement for `v2.14.0`, the memory limits must be increased appropriately to accommodate 480,000 SKUs (e.g., increasing `memory_limit` from `256Mi` to at least `512Mi` or `1Gi`), or the caching implementation should be optimized to consume less memory.",
+          "content": null,
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "index": 0,
+              "function": {
+                "arguments": "{\"namespace\": \"prod\", \"pod_name\": \"checkout-api-78c6d6978f-hdn7h\"}",
+                "name": "fetch_pod_logs"
+              },
+              "id": "call_800f076698974572a8a50b844eae",
+              "type": "function"
+            }
+          ],
+          "function_call": null,
+          "images": [],
+          "thinking_blocks": []
+        }
+      ],
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 10
+      },
+      "response": {
+        "id": "stand-in-3",
+        "created": 1798666807,
+        "model": "local-stand-in",
+        "object": "chat.completion",
+        "system_fingerprint": null,
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "index": 0,
+            "provider_specific_fields": {
+              "native_finish_reason": "STOP"
+            }
+          }
+        ],
+        "usage": {
+          "completion_tokens": 10,
+          "prompt_tokens": 100,
+          "total_tokens": 110,
+          "completion_tokens_details": {
+            "text_tokens": 10
+          },
+          "prompt_tokens_details": {
+            "audio_tokens": null,
+            "cached_tokens": null,
+            "text_tokens": null,
+            "image_tokens": null,
+            "video_tokens": null
+          },
+          "cache_read_input_tokens": null
+        },
+        "vertex_ai_grounding_metadata": [],
+        "vertex_ai_url_context_metadata": [],
+        "vertex_ai_safety_results": [],
+        "vertex_ai_citation_metadata": []
+      }
+    },
+    {
+      "index": 2,
+      "model": "gemini/gemini-3.5-flash-lite",
+      "input_messages": [
+        {
+          "role": "system",
+          "content": "You are HolmesGPT, an SRE incident investigation agent. Use your tools to find the root cause in the cluster. Do not guess, and do not stop at the first symptom: find out what changed and why it fails. Then state the root cause, the evidence for it, and how to fix it."
+        },
+        {
+          "role": "user",
+          "content": "Alert: checkout-api pods in prod are in CrashLoopBackOff. Investigate the root cause using your tools and recommend a remediation."
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "index": 0,
+              "function": {
+                "arguments": "{\"namespace\": \"prod\", \"kind\": \"pods\", \"jq_expr\": \".items[] | \\\"\\\\(.metadata.name) \\\\(.status.containerStatuses[0].lastState.terminated.reason // \\\"healthy\\\")\\\"\"}",
+                "name": "kubernetes_jq_query"
+              },
+              "id": "call_8dca84703e7448128fec56e1bc2a",
+              "type": "function"
+            },
+            {
+              "index": 1,
+              "function": {
+                "arguments": "{\"namespace\": \"prod\", \"kind\": \"events\", \"jq_expr\": \".items[] | {reason, message, object: .involvedObject.name}\"}",
+                "name": "kubernetes_jq_query"
+              },
+              "id": "call_f8eb5150f2d84ab8a561a75d4bf1",
+              "type": "function"
+            }
+          ],
+          "images": [],
+          "thinking_blocks": []
+        },
+        {
+          "tool_call_id": "call_8dca84703e7448128fec56e1bc2a",
+          "role": "tool",
+          "name": "kubernetes_jq_query",
+          "content": "Params used for the tool call: {\"namespace\": \"prod\", \"kind\": \"pods\", \"jq_expr\": \".items[] | \\\"\\\\(.metadata.name) \\\\(.status.containerStatuses[0].lastState.terminated.reason // \\\"healthy\\\")\\\"\"}. The tool call output follows on the next line.\ntool_call_metadata={\"tool_name\": \"kubernetes_jq_query\", \"tool_call_id\": \"call_8dca84703e7448128fec56e1bc2a\"}{\n  \"total_items_processed\": 3,\n  \"matches_found\": 3,\n  \"results\": [\n    \"checkout-api-78c6d6978f-hdn7h OOMKilled\",\n    \"checkout-api-8695775f65-wpjx7 healthy\",\n    \"checkout-api-8695775f65-zbj9m healthy\"\n  ],\n  \"stderr\": null,\n  \"scope\": {\n    \"resource\": \"pods\",\n    \"api_version\": \"v1\",\n    \"namespace\": \"prod\",\n    \"label_selector\": null,\n    \"field_selector\": null\n  },\n  \"notes\": []\n}"
+        },
+        {
+          "tool_call_id": "call_f8eb5150f2d84ab8a561a75d4bf1",
+          "role": "tool",
+          "name": "kubernetes_jq_query",
+          "content": "Params used for the tool call: {\"namespace\": \"prod\", \"kind\": \"events\", \"jq_expr\": \".items[] | {reason, message, object: .involvedObject.name}\"}. The tool call output follows on the next line.\ntool_call_metadata={\"tool_name\": \"kubernetes_jq_query\", \"tool_call_id\": \"call_f8eb5150f2d84ab8a561a75d4bf1\"}{\n  \"total_items_processed\": 21,\n  \"matches_found\": 21,\n  \"results\": [\n    {\n      \"reason\": \"Scheduled\",\n      \"message\": \"Successfully assigned prod/checkout-api-78c6d6978f-hdn7h to freezereplay-holmesgpt-control-plane\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Pulled\",\n      \"message\": \"Container image \\\"checkout-api:v2.14.0\\\" already present on machine and can be accessed by the pod\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Created\",\n      \"message\": \"Container created\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Started\",\n      \"message\": \"Container started\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Unhealthy\",\n      \"message\": \"Readiness probe failed: Get \\\"http://10.244.0.7:8080/\\\": dial tcp 10.244.0.7:8080: connect: connection refused\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"BackOff\",\n      \"message\": \"Back-off restarting failed container checkout-api in pod checkout-api-78c6d6978f-hdn7h_prod(e51ab9ca-e106-43cd-b02d-b05efd420088)\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"SuccessfulCreate\",\n      \"message\": \"Created pod: checkout-api-78c6d6978f-hdn7h\",\n      \"object\": \"checkout-api-78c6d6978f\"\n    },\n    {\n      \"reason\": \"Scheduled\",\n      \"message\": \"Successfully assigned prod/checkout-api-8695775f65-wpjx7 to freezereplay-holmesgpt-control-plane\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Pulled\",\n      \"message\": \"Container image \\\"checkout-api:v2.13.4\\\" already present on machine and can be accessed by the pod\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Created\",\n      \"message\": \"Container created\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Started\",\n      \"message\": \"Container started\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Unhealthy\",\n      \"message\": \"Readiness probe failed: Get \\\"http://10.244.0.5:8080/\\\": dial tcp 10.244.0.5:8080: connect: connection refused\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Scheduled\",\n      \"message\": \"Successfully assigned prod/checkout-api-8695775f65-zbj9m to freezereplay-holmesgpt-control-plane\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Pulled\",\n      \"message\": \"Container image \\\"checkout-api:v2.13.4\\\" already present on machine and can be accessed by the pod\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Created\",\n      \"message\": \"Container created\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Started\",\n      \"message\": \"Container started\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Unhealthy\",\n      \"message\": \"Readiness probe failed: Get \\\"http://10.244.0.6:8080/\\\": dial tcp 10.244.0.6:8080: connect: connection refused\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"SuccessfulCreate\",\n      \"message\": \"Created pod: checkout-api-8695775f65-wpjx7\",\n      \"object\": \"checkout-api-8695775f65\"\n    },\n    {\n      \"reason\": \"SuccessfulCreate\",\n      \"message\": \"Created pod: checkout-api-8695775f65-zbj9m\",\n      \"object\": \"checkout-api-8695775f65\"\n    },\n    {\n      \"reason\": \"ScalingReplicaSet\",\n      \"message\": \"Scaled up replica set checkout-api-8695775f65 from 0 to 2\",\n      \"object\": \"checkout-api\"\n    },\n    {\n      \"reason\": \"ScalingReplicaSet\",\n      \"message\": \"Scaled up replica set checkout-api-78c6d6978f from 0 to 1\",\n      \"object\": \"checkout-api\"\n    }\n  ],\n  \"stderr\": null,\n  \"scope\": {\n    \"resource\": \"events\",\n    \"api_version\": \"v1\",\n    \"namespace\": \"prod\",\n    \"label_selector\": null,\n    \"field_selector\": null\n  },\n  \"notes\": []\n}"
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "index": 0,
+              "function": {
+                "arguments": "{\"namespace\": \"prod\", \"pod_name\": \"checkout-api-78c6d6978f-hdn7h\"}",
+                "name": "fetch_pod_logs"
+              },
+              "id": "call_800f076698974572a8a50b844eae",
+              "type": "function"
+            }
+          ],
+          "images": [],
+          "thinking_blocks": []
+        },
+        {
+          "tool_call_id": "call_800f076698974572a8a50b844eae",
+          "role": "tool",
+          "name": "fetch_pod_logs",
+          "content": "Params used for the tool call: {\"namespace\": \"prod\", \"pod_name\": \"checkout-api-78c6d6978f-hdn7h\", \"start_time\": null, \"end_time\": null, \"filter\": null, \"exclude_filter\": null, \"limit\": null}. The tool call output follows on the next line.\ntool_call_metadata={\"tool_name\": \"fetch_pod_logs\", \"tool_call_id\": \"call_800f076698974572a8a50b844eae\"}unable to retrieve container logs for containerd://b0c93f51d948e3101f7d77831ee459b5e8e7a5db8e94c19ae595bc6e34c88e94\nINFO starting checkout-api v2.14.0\nINFO loading all 480000 products\nINFO loaded 20000 of 480000 products\nINFO loaded 40000 of 480000 products\nINFO loaded 60000 of 480000 products\nINFO loaded 80000 of 480000 products\n\n================================================================================\nLOG QUERY METADATA\n================================================================================\nTime Context:\n- Query executed at: 2026-12-30T21:40:07Z (UTC)\n\nQuery Parameters:\n- Pod: checkout-api-78c6d6978f-hdn7h\n- Namespace: prod\n- Log source: Current and previous container logs\n- Log time range: None (fetching logs available via `kubectl logs`)\n\nTotal logs found before filtering: 7\n\nDisplay: Showing all 7 logs\n================================================================================"
+        }
+      ],
+      "output_messages": [
+        {
+          "content": "Stand-in answer, not written by a model: checkout-api-78c6d6978f-hdn7h was OOMKilled because it ran out of memory. Its log ends with: loaded 80000 of 480000 products.",
           "role": "assistant",
           "tool_calls": null,
           "function_call": null,
           "images": [],
-          "thinking_blocks": [],
-          "provider_specific_fields": {
-            "thought_signatures": [
-              "EqQBCqEBAVjVB3vl9pZ8Md18pXQgTBiUWk4yV0USP2i7tD4YDpZoPyU+RVSGMxN/ocKerlnVDW9sD19pOy5vDJBNsrFbQUocbYiEur3FV0/D13DthgAL61Kc19FHD8YXbfW43Aei4EWwCFdP4ygdVQWYwZ4Tkdwlm0aeiDMjMs5If3UibI1xbfYLfu23UINywKe6eu/Z7QX7kUlURUT8AbSYGSDMQ8w="
-            ]
-          }
+          "thinking_blocks": []
         }
       ],
       "usage": {
-        "input_tokens": 1627,
-        "output_tokens": 400
+        "input_tokens": 100,
+        "output_tokens": 10
       },
       "response": {
-        "id": "5jg1a6WmEqOsuMYPu-iZCQ",
-        "created": 1798650086,
-        "model": "gemini-3.5-flash-lite",
+        "id": "stand-in-5",
+        "created": 1798666807,
+        "model": "local-stand-in",
         "object": "chat.completion",
         "system_fingerprint": null,
         "choices": [
@@ -216,16 +303,16 @@
           }
         ],
         "usage": {
-          "completion_tokens": 400,
-          "prompt_tokens": 1627,
-          "total_tokens": 2027,
+          "completion_tokens": 10,
+          "prompt_tokens": 100,
+          "total_tokens": 110,
           "completion_tokens_details": {
-            "text_tokens": 400
+            "text_tokens": 10
           },
           "prompt_tokens_details": {
             "audio_tokens": null,
             "cached_tokens": null,
-            "text_tokens": 1627,
+            "text_tokens": null,
             "image_tokens": null,
             "video_tokens": null
           },
@@ -234,139 +321,84 @@
         "vertex_ai_grounding_metadata": [],
         "vertex_ai_url_context_metadata": [],
         "vertex_ai_safety_results": [],
-        "vertex_ai_citation_metadata": [],
-        "service_tier": "default"
+        "vertex_ai_citation_metadata": []
       }
     }
   ],
   "tool_calls": [
     {
       "index": 0,
-      "name": "get_pod_status",
+      "name": "kubernetes_jq_query",
       "arguments": {
-        "service": "checkout-api",
-        "namespace": "prod"
+        "namespace": "prod",
+        "kind": "pods",
+        "jq_expr": ".items[] | \"\\(.metadata.name) \\(.status.containerStatuses[0].lastState.terminated.reason // \"healthy\")\""
       },
       "result": {
         "schema_version": "robusta:v1.0.0",
         "status": "success",
         "error": null,
-        "return_code": null,
-        "data": {
-          "namespace": "prod",
-          "service": "checkout-api",
-          "pods": [
-            {
-              "name": "checkout-api-7d9f8c6b4-x2k9p",
-              "phase": "Running",
-              "ready": false,
-              "restarts": 6,
-              "state": "CrashLoopBackOff",
-              "last_termination": {
-                "reason": "OOMKilled",
-                "exit_code": 137,
-                "finished_at": "2026-12-29T16:58:12Z"
-              },
-              "resources": {
-                "memory_request": "128Mi",
-                "memory_limit": "256Mi"
-              },
-              "image": "registry.internal/checkout-api:v2.14.0"
-            },
-            {
-              "name": "checkout-api-7d9f8c6b4-m9q4t",
-              "phase": "Running",
-              "ready": false,
-              "restarts": 5,
-              "state": "CrashLoopBackOff",
-              "last_termination": {
-                "reason": "OOMKilled",
-                "exit_code": 137,
-                "finished_at": "2026-12-29T16:57:49Z"
-              },
-              "resources": {
-                "memory_request": "128Mi",
-                "memory_limit": "256Mi"
-              },
-              "image": "registry.internal/checkout-api:v2.14.0"
-            }
-          ]
-        },
+        "return_code": 0,
+        "data": "{\n  \"total_items_processed\": 3,\n  \"matches_found\": 3,\n  \"results\": [\n    \"checkout-api-78c6d6978f-hdn7h OOMKilled\",\n    \"checkout-api-8695775f65-wpjx7 healthy\",\n    \"checkout-api-8695775f65-zbj9m healthy\"\n  ],\n  \"stderr\": null,\n  \"scope\": {\n    \"resource\": \"pods\",\n    \"api_version\": \"v1\",\n    \"namespace\": \"prod\",\n    \"label_selector\": null,\n    \"field_selector\": null\n  },\n  \"notes\": []\n}",
         "images": null,
         "url": null,
-        "invocation": null,
         "params": {
-          "service": "checkout-api",
-          "namespace": "prod"
+          "namespace": "prod",
+          "kind": "pods",
+          "jq_expr": ".items[] | \"\\(.metadata.name) \\(.status.containerStatuses[0].lastState.terminated.reason // \"healthy\")\""
         },
-        "icon_url": null
+        "icon_url": "https://raw.githubusercontent.com/gilbarbara/logos/de2c1f96ff6e74ea7ea979b43202e8d4b863c655/logos/kubernetes.svg"
       }
     },
     {
       "index": 1,
-      "name": "get_pod_logs",
+      "name": "kubernetes_jq_query",
       "arguments": {
-        "pod_name": "checkout-api",
-        "namespace": "prod"
+        "namespace": "prod",
+        "kind": "events",
+        "jq_expr": ".items[] | {reason, message, object: .involvedObject.name}"
       },
       "result": {
         "schema_version": "robusta:v1.0.0",
         "status": "success",
         "error": null,
-        "return_code": null,
-        "data": "2026-12-29T16:58:02Z INFO  server: starting checkout-api v2.14.0\n2026-12-29T16:58:03Z INFO  config: PRELOAD_FULL_CATALOG_CACHE=true\n2026-12-29T16:58:04Z INFO  cache: warming full product catalog (480,000 SKUs)\n2026-12-29T16:58:08Z WARN  memory: heap usage at 198Mi / 256Mi (77%)\n2026-12-29T16:58:11Z WARN  memory: heap usage at 249Mi / 256Mi (97%)\n2026-12-29T16:58:12Z FATAL runtime: process killed by cgroup OOM killer (signal 9, exit code 137)",
+        "return_code": 0,
+        "data": "{\n  \"total_items_processed\": 21,\n  \"matches_found\": 21,\n  \"results\": [\n    {\n      \"reason\": \"Scheduled\",\n      \"message\": \"Successfully assigned prod/checkout-api-78c6d6978f-hdn7h to freezereplay-holmesgpt-control-plane\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Pulled\",\n      \"message\": \"Container image \\\"checkout-api:v2.14.0\\\" already present on machine and can be accessed by the pod\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Created\",\n      \"message\": \"Container created\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Started\",\n      \"message\": \"Container started\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"Unhealthy\",\n      \"message\": \"Readiness probe failed: Get \\\"http://10.244.0.7:8080/\\\": dial tcp 10.244.0.7:8080: connect: connection refused\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"BackOff\",\n      \"message\": \"Back-off restarting failed container checkout-api in pod checkout-api-78c6d6978f-hdn7h_prod(e51ab9ca-e106-43cd-b02d-b05efd420088)\",\n      \"object\": \"checkout-api-78c6d6978f-hdn7h\"\n    },\n    {\n      \"reason\": \"SuccessfulCreate\",\n      \"message\": \"Created pod: checkout-api-78c6d6978f-hdn7h\",\n      \"object\": \"checkout-api-78c6d6978f\"\n    },\n    {\n      \"reason\": \"Scheduled\",\n      \"message\": \"Successfully assigned prod/checkout-api-8695775f65-wpjx7 to freezereplay-holmesgpt-control-plane\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Pulled\",\n      \"message\": \"Container image \\\"checkout-api:v2.13.4\\\" already present on machine and can be accessed by the pod\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Created\",\n      \"message\": \"Container created\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Started\",\n      \"message\": \"Container started\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Unhealthy\",\n      \"message\": \"Readiness probe failed: Get \\\"http://10.244.0.5:8080/\\\": dial tcp 10.244.0.5:8080: connect: connection refused\",\n      \"object\": \"checkout-api-8695775f65-wpjx7\"\n    },\n    {\n      \"reason\": \"Scheduled\",\n      \"message\": \"Successfully assigned prod/checkout-api-8695775f65-zbj9m to freezereplay-holmesgpt-control-plane\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Pulled\",\n      \"message\": \"Container image \\\"checkout-api:v2.13.4\\\" already present on machine and can be accessed by the pod\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Created\",\n      \"message\": \"Container created\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Started\",\n      \"message\": \"Container started\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"Unhealthy\",\n      \"message\": \"Readiness probe failed: Get \\\"http://10.244.0.6:8080/\\\": dial tcp 10.244.0.6:8080: connect: connection refused\",\n      \"object\": \"checkout-api-8695775f65-zbj9m\"\n    },\n    {\n      \"reason\": \"SuccessfulCreate\",\n      \"message\": \"Created pod: checkout-api-8695775f65-wpjx7\",\n      \"object\": \"checkout-api-8695775f65\"\n    },\n    {\n      \"reason\": \"SuccessfulCreate\",\n      \"message\": \"Created pod: checkout-api-8695775f65-zbj9m\",\n      \"object\": \"checkout-api-8695775f65\"\n    },\n    {\n      \"reason\": \"ScalingReplicaSet\",\n      \"message\": \"Scaled up replica set checkout-api-8695775f65 from 0 to 2\",\n      \"object\": \"checkout-api\"\n    },\n    {\n      \"reason\": \"ScalingReplicaSet\",\n      \"message\": \"Scaled up replica set checkout-api-78c6d6978f from 0 to 1\",\n      \"object\": \"checkout-api\"\n    }\n  ],\n  \"stderr\": null,\n  \"scope\": {\n    \"resource\": \"events\",\n    \"api_version\": \"v1\",\n    \"namespace\": \"prod\",\n    \"label_selector\": null,\n    \"field_selector\": null\n  },\n  \"notes\": []\n}",
         "images": null,
         "url": null,
-        "invocation": null,
         "params": {
-          "pod_name": "checkout-api",
-          "namespace": "prod"
+          "namespace": "prod",
+          "kind": "events",
+          "jq_expr": ".items[] | {reason, message, object: .involvedObject.name}"
         },
-        "icon_url": null
+        "icon_url": "https://raw.githubusercontent.com/gilbarbara/logos/de2c1f96ff6e74ea7ea979b43202e8d4b863c655/logos/kubernetes.svg"
       }
     },
     {
       "index": 2,
-      "name": "get_recent_deployments",
+      "name": "fetch_pod_logs",
       "arguments": {
-        "service": "checkout-api",
-        "namespace": "prod"
+        "namespace": "prod",
+        "pod_name": "checkout-api-78c6d6978f-hdn7h"
       },
       "result": {
         "schema_version": "robusta:v1.0.0",
         "status": "success",
         "error": null,
-        "return_code": null,
-        "data": {
-          "namespace": "prod",
-          "service": "checkout-api",
-          "revisions": [
-            {
-              "revision": 42,
-              "deployed_at": "2026-12-29T16:36:00Z",
-              "age_minutes": 22,
-              "image": "registry.internal/checkout-api:v2.14.0",
-              "summary": "Enable PRELOAD_FULL_CATALOG_CACHE=true to reduce cold-start latency",
-              "memory_limit": "256Mi"
-            },
-            {
-              "revision": 41,
-              "deployed_at": "2026-12-27T14:10:00Z",
-              "age_minutes": 3048,
-              "image": "registry.internal/checkout-api:v2.13.4",
-              "summary": "Previous healthy release (lazy LRU catalog cache capped at 64Mi)",
-              "memory_limit": "256Mi"
-            }
-          ]
-        },
+        "return_code": 0,
+        "data": "unable to retrieve container logs for containerd://b0c93f51d948e3101f7d77831ee459b5e8e7a5db8e94c19ae595bc6e34c88e94\nINFO starting checkout-api v2.14.0\nINFO loading all 480000 products\nINFO loaded 20000 of 480000 products\nINFO loaded 40000 of 480000 products\nINFO loaded 60000 of 480000 products\nINFO loaded 80000 of 480000 products\n\n================================================================================\nLOG QUERY METADATA\n================================================================================\nTime Context:\n- Query executed at: 2026-12-30T21:40:07Z (UTC)\n\nQuery Parameters:\n- Pod: checkout-api-78c6d6978f-hdn7h\n- Namespace: prod\n- Log source: Current and previous container logs\n- Log time range: None (fetching logs available via `kubectl logs`)\n\nTotal logs found before filtering: 7\n\nDisplay: Showing all 7 logs\n================================================================================",
         "images": null,
         "url": null,
-        "invocation": null,
         "params": {
-          "service": "checkout-api",
-          "namespace": "prod"
+          "namespace": "prod",
+          "pod_name": "checkout-api-78c6d6978f-hdn7h",
+          "start_time": null,
+          "end_time": null,
+          "filter": null,
+          "exclude_filter": null,
+          "limit": null
         },
-        "icon_url": null
+        "icon_url": "https://raw.githubusercontent.com/gilbarbara/logos/de2c1f96ff6e74ea7ea979b43202e8d4b863c655/logos/kubernetes.svg"
       }
     }
   ],
@@ -379,7 +411,7 @@
           "gen_ai.agent.name": "holmesgpt",
           "freezereplay.task.id": "k8s-checkout-oom",
           "freezereplay.task.prompt": "Alert: checkout-api pods in prod are in CrashLoopBackOff. Investigate the root cause using your tools and recommend a remediation.",
-          "freezereplay.final_answer": "### Incident Investigation Report: `checkout-api` in `prod`\n\n#### Root Cause Analysis\nThe `checkout-api` pods are currently in a `CrashLoopBackOff` state due to **OOMKilled (Out of Memory, Exit Code 137)**:\n1. **Recent Configuration/Feature Change**: Revision 42 (`v2.14.0`) was deployed today at 16:36 UTC with the new configuration `PRELOAD_FULL_CATALOG_CACHE=true`.\n2. **Excessive Memory Consumption**: Upon startup, the service attempts to warm the full product catalog cache containing 480,000 SKUs. \n3. **Resource Exhaustion**: The process memory rapidly climbs past the container's strict memory limit of `256Mi` (reaching 249Mi before hitting 97% heap usage and getting terminated by the cgroup OOM killer).\n\n---\n\n### Remediation Steps\n\n1. **Immediate Mitigation (Rollback)**:\n   Roll back the deployment to the previous stable revision (`revision 41` / `v2.13.4`) where catalog caching was lazy/capped:\n   ```bash\n   kubectl rollout undo deployment/checkout-api -n prod\n   ```\n   *(Alternatively, if your GitOps / CD pipeline manages this, revert the config change setting `PRELOAD_FULL_CATALOG_CACHE=false`).*\n\n2. **Long-Term Fix**:\n   If preloading the full catalog cache is a business requirement for `v2.14.0`, the memory limits must be increased appropriately to accommodate 480,000 SKUs (e.g., increasing `memory_limit` from `256Mi` to at least `512Mi` or `1Gi`), or the caching implementation should be optimized to consume less memory."
+          "freezereplay.final_answer": "Stand-in answer, not written by a model: checkout-api-78c6d6978f-hdn7h was OOMKilled because it ran out of memory. Its log ends with: loaded 80000 of 480000 products."
         },
         "children": [
           {
@@ -393,22 +425,56 @@
                 {
                   "type": "function",
                   "function": {
-                    "name": "get_pod_status",
-                    "description": "Return Kubernetes pod health, restart counts, resource limits, and termination reasons.",
+                    "name": "kubernetes_jq_query",
+                    "description": "Use kubectl to get json for all resources of a specific kind and filter with jq. Prefer over bash for large queries - paginates via the Kubernetes API so large clusters don't overflow context. If you know the namespace or labels of the resources you need, pass namespace, label_selector and/or field_selector so filtering happens server-side; unscoped queries can be slow on large clusters. Returns a JSON object with keys: \"total_items_processed\", \"matches_found\", \"results\" (array of matching resources), \"stderr\" (error output or null), \"scope\" (the resource, namespace and selectors actually queried), and \"notes\" (e.g. a namespace ignored for a cluster-scoped kind). The 'kind' parameter must be the plural form of the resource type (e.g., \"pods\" not \"pod\", \"jobs\" not \"job\"). Do not worry about escaping the jq_expr - it will be done by the system. Example: .items[] | .spec.containers[].image | select(test(\"^gcr.io/\") | not)\n",
                     "parameters": {
                       "properties": {
                         "namespace": {
-                          "type": "string",
-                          "description": "Kubernetes namespace, e.g. 'prod'."
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Only query resources in this namespace. Ignored for cluster-scoped kinds such as nodes."
                         },
-                        "service": {
-                          "type": "string",
-                          "description": "Service or deployment name, e.g. 'checkout-api'."
+                        "label_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes label selector applied server-side, e.g. 'app=web,tier!=db' or 'env in (prod,staging)'."
+                        },
+                        "field_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes field selector applied server-side. All kinds support metadata.name and metadata.namespace; pods also support status.phase and spec.nodeName, e.g. 'status.phase!=Running'."
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "jq_expr": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "namespace",
-                        "service"
+                        "label_selector",
+                        "field_selector",
+                        "kind",
+                        "jq_expr"
                       ],
                       "type": "object",
                       "additionalProperties": false
@@ -419,48 +485,214 @@
                 {
                   "type": "function",
                   "function": {
-                    "name": "get_pod_logs",
-                    "description": "Fetch recent container logs (including previous crashed instance) for a Kubernetes pod.",
+                    "name": "kubernetes_tabular_query",
+                    "description": "Extract specific fields from Kubernetes resources in tabular format with optional filtering. Returns a JSON object with keys: \"count\" (number of rows), \"header\" (column header line), \"rows\" (array of data rows), \"stderr\" (error output or null), \"scope\" (the namespace and selectors actually queried), and \"notes\" (e.g. a namespace ignored for a cluster-scoped kind). Only requested fields are transmitted, so it works well on large clusters. If you know the namespace or labels of the resources you need, pass namespace, label_selector and/or field_selector so filtering happens server-side; unscoped queries can be slow on large clusters. Column specification format: HEADER:FIELD_PATH,HEADER2:FIELD_PATH2,... e.g. NAME:.metadata.name,STATUS:.status.phase,IMAGE:.spec.containers[0].image Optional filter_pattern matches any column (grep regex), e.g. filter_pattern=\"Running\".\nLIMITATIONS - not allowed characters in columns: ' / ; and newline. Label keys containing dots or slashes (e.g. kubernetes.io/arch, app.kubernetes.io/name) CANNOT be queried with this tool because dots are path separators in JSONPath and slashes are forbidden characters. Use kubernetes_jq_query instead for labels with special characters, e.g.: .items[] | {name: .metadata.name, arch: .metadata.labels[\"kubernetes.io/arch\"]} Similarly, use .status.nodeInfo.architecture instead of .metadata.labels[\"kubernetes.io/arch\"] when possible.\n",
                     "parameters": {
                       "properties": {
                         "namespace": {
-                          "type": "string",
-                          "description": "Kubernetes namespace, e.g. 'prod'."
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Only query resources in this namespace. Ignored for cluster-scoped kinds such as nodes."
                         },
+                        "label_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes label selector applied server-side, e.g. 'app=web,tier!=db' or 'env in (prod,staging)'. Unlike columns, label keys with dots or slashes work here."
+                        },
+                        "field_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes field selector applied server-side. All kinds support metadata.name and metadata.namespace; pods also support status.phase and spec.nodeName, e.g. 'status.phase!=Running'."
+                        },
+                        "filter_pattern": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "grep -E regex matched against each output row, e.g. 'Running'."
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "columns": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "label_selector",
+                        "field_selector",
+                        "filter_pattern",
+                        "kind",
+                        "columns"
+                      ],
+                      "type": "object",
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "kubernetes_count",
+                    "description": "Use kubectl to apply a jq filter and then count the results. Use this whenever asked to count kubernetes resources. Prefer over bash for large queries - paginates via the Kubernetes API so large clusters don't overflow context. If you know the namespace or labels of the resources you need, pass namespace, label_selector and/or field_selector so filtering happens server-side; unscoped queries can be slow on large clusters. Returns a JSON object with keys: \"total_items_processed\", \"matches_found\" (number of matches), \"preview\" (first 10 results truncated to 200 chars), \"stderr\" (error output or null), \"scope\" (the resource, namespace and selectors actually queried), and \"notes\" (e.g. a namespace ignored for a cluster-scoped kind). The 'kind' parameter must be the plural form of the resource type (\"pods\" not \"pod\"). Use select() to filter objects before extracting properties; do not worry about escaping the jq_expr - it will be done by the system. e.g. .items[] | select(.spec.containers[].image | test(\"^gcr.io/\") | not) | .metadata.name\n",
+                    "parameters": {
+                      "properties": {
+                        "namespace": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Only count resources in this namespace. Ignored for cluster-scoped kinds such as nodes."
+                        },
+                        "label_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes label selector applied server-side, e.g. 'app=web,tier!=db' or 'env in (prod,staging)'."
+                        },
+                        "field_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes field selector applied server-side. All kinds support metadata.name and metadata.namespace; pods also support status.phase and spec.nodeName, e.g. 'status.phase!=Running'."
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "jq_expr": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "label_selector",
+                        "field_selector",
+                        "kind",
+                        "jq_expr"
+                      ],
+                      "type": "object",
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "fetch_pod_logs",
+                    "description": "Fetch logs for a Kubernetes pod from kubernetes/logs with support for regex filtering and exclusion patterns. Defaults: Fetches last 7 days of logs, limited to 100 most recent entries",
+                    "parameters": {
+                      "properties": {
                         "pod_name": {
                           "type": "string",
-                          "description": "Full pod name, or service prefix like 'checkout-api'."
-                        }
-                      },
-                      "required": [
-                        "namespace",
-                        "pod_name"
-                      ],
-                      "type": "object",
-                      "additionalProperties": false
-                    },
-                    "strict": true
-                  }
-                },
-                {
-                  "type": "function",
-                  "function": {
-                    "name": "get_recent_deployments",
-                    "description": "List recent rollout revisions, image tags, config changes, and memory limits for a service.",
-                    "parameters": {
-                      "properties": {
+                          "description": "The exact kubernetes pod name"
+                        },
                         "namespace": {
                           "type": "string",
-                          "description": "Kubernetes namespace, e.g. 'prod'."
+                          "description": "Kubernetes namespace"
                         },
-                        "service": {
-                          "type": "string",
-                          "description": "Service or deployment name, e.g. 'checkout-api'."
+                        "start_time": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "RFC3339 datetime (e.g. '2023-03-01T10:30:00Z') or negative number as string for seconds before end_time (e.g. '-3600'). Default: -604800 (last 7 days)"
+                        },
+                        "end_time": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "RFC3339 datetime (e.g. '2023-03-01T12:30:00Z'). Default: now."
+                        },
+                        "limit": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Maximum number of logs to return. Default: 100"
+                        },
+                        "filter": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Optional keyword/phrase or case-insensitive regex to match, e.g. filter='err|error|fatal|fail|exception|panic' for errors. If no results, broaden the pattern or drop the filter."
+                        },
+                        "exclude_filter": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Optional keyword or case-insensitive regex to exclude, e.g. exclude_filter='health|metrics|ping' to cut noise when hitting the log limit."
                         }
                       },
                       "required": [
+                        "pod_name",
                         "namespace",
-                        "service"
+                        "start_time",
+                        "end_time",
+                        "limit",
+                        "filter",
+                        "exclude_filter"
                       ],
                       "type": "object",
                       "additionalProperties": false
@@ -484,11 +716,11 @@
             }
           },
           {
-            "name": "execute_tool get_pod_status",
+            "name": "execute_tool kubernetes_jq_query",
             "attributes": {
               "gen_ai.operation.name": "execute_tool",
-              "gen_ai.tool.name": "get_pod_status",
-              "gen_ai.tool.call.id": "call_933883287646767951__thought__EqQBCqEBAVjVB3u5BBf/W/2A6vV66McthNeNlcoXq775Sb5T1F3x828P5D51Ja3afXa8iIuOVwXTQQdLCwW1ke7C0wKpSdyHSCCTTtoxcpwDHgRElsd0l4ObGeKlwiZVmpESD6VvGDhUlauEB/kxWkzckjuyS1xbP7Aea48IT0Zh3ifeZuyaKXA7vq0+CZQ12wsbSmJckQtUNdc7RWT7vkL0SShoczg="
+              "gen_ai.tool.name": "kubernetes_jq_query",
+              "gen_ai.tool.call.id": "call_8dca84703e7448128fec56e1bc2a"
             },
             "call": {
               "kind": "tool",
@@ -500,11 +732,11 @@
             }
           },
           {
-            "name": "execute_tool get_pod_logs",
+            "name": "execute_tool kubernetes_jq_query",
             "attributes": {
               "gen_ai.operation.name": "execute_tool",
-              "gen_ai.tool.name": "get_pod_logs",
-              "gen_ai.tool.call.id": "call_933883287646768170"
+              "gen_ai.tool.name": "kubernetes_jq_query",
+              "gen_ai.tool.call.id": "call_f8eb5150f2d84ab8a561a75d4bf1"
             },
             "call": {
               "kind": "tool",
@@ -516,11 +748,312 @@
             }
           },
           {
-            "name": "execute_tool get_recent_deployments",
+            "name": "chat gemini/gemini-3.5-flash-lite",
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "google",
+              "gen_ai.request.model": "gemini/gemini-3.5-flash-lite",
+              "gen_ai.request.drop_params": true,
+              "gen_ai.tool.definitions": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "kubernetes_jq_query",
+                    "description": "Use kubectl to get json for all resources of a specific kind and filter with jq. Prefer over bash for large queries - paginates via the Kubernetes API so large clusters don't overflow context. If you know the namespace or labels of the resources you need, pass namespace, label_selector and/or field_selector so filtering happens server-side; unscoped queries can be slow on large clusters. Returns a JSON object with keys: \"total_items_processed\", \"matches_found\", \"results\" (array of matching resources), \"stderr\" (error output or null), \"scope\" (the resource, namespace and selectors actually queried), and \"notes\" (e.g. a namespace ignored for a cluster-scoped kind). The 'kind' parameter must be the plural form of the resource type (e.g., \"pods\" not \"pod\", \"jobs\" not \"job\"). Do not worry about escaping the jq_expr - it will be done by the system. Example: .items[] | .spec.containers[].image | select(test(\"^gcr.io/\") | not)\n",
+                    "parameters": {
+                      "properties": {
+                        "namespace": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Only query resources in this namespace. Ignored for cluster-scoped kinds such as nodes."
+                        },
+                        "label_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes label selector applied server-side, e.g. 'app=web,tier!=db' or 'env in (prod,staging)'."
+                        },
+                        "field_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes field selector applied server-side. All kinds support metadata.name and metadata.namespace; pods also support status.phase and spec.nodeName, e.g. 'status.phase!=Running'."
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "jq_expr": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "label_selector",
+                        "field_selector",
+                        "kind",
+                        "jq_expr"
+                      ],
+                      "type": "object",
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "kubernetes_tabular_query",
+                    "description": "Extract specific fields from Kubernetes resources in tabular format with optional filtering. Returns a JSON object with keys: \"count\" (number of rows), \"header\" (column header line), \"rows\" (array of data rows), \"stderr\" (error output or null), \"scope\" (the namespace and selectors actually queried), and \"notes\" (e.g. a namespace ignored for a cluster-scoped kind). Only requested fields are transmitted, so it works well on large clusters. If you know the namespace or labels of the resources you need, pass namespace, label_selector and/or field_selector so filtering happens server-side; unscoped queries can be slow on large clusters. Column specification format: HEADER:FIELD_PATH,HEADER2:FIELD_PATH2,... e.g. NAME:.metadata.name,STATUS:.status.phase,IMAGE:.spec.containers[0].image Optional filter_pattern matches any column (grep regex), e.g. filter_pattern=\"Running\".\nLIMITATIONS - not allowed characters in columns: ' / ; and newline. Label keys containing dots or slashes (e.g. kubernetes.io/arch, app.kubernetes.io/name) CANNOT be queried with this tool because dots are path separators in JSONPath and slashes are forbidden characters. Use kubernetes_jq_query instead for labels with special characters, e.g.: .items[] | {name: .metadata.name, arch: .metadata.labels[\"kubernetes.io/arch\"]} Similarly, use .status.nodeInfo.architecture instead of .metadata.labels[\"kubernetes.io/arch\"] when possible.\n",
+                    "parameters": {
+                      "properties": {
+                        "namespace": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Only query resources in this namespace. Ignored for cluster-scoped kinds such as nodes."
+                        },
+                        "label_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes label selector applied server-side, e.g. 'app=web,tier!=db' or 'env in (prod,staging)'. Unlike columns, label keys with dots or slashes work here."
+                        },
+                        "field_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes field selector applied server-side. All kinds support metadata.name and metadata.namespace; pods also support status.phase and spec.nodeName, e.g. 'status.phase!=Running'."
+                        },
+                        "filter_pattern": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "grep -E regex matched against each output row, e.g. 'Running'."
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "columns": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "label_selector",
+                        "field_selector",
+                        "filter_pattern",
+                        "kind",
+                        "columns"
+                      ],
+                      "type": "object",
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "kubernetes_count",
+                    "description": "Use kubectl to apply a jq filter and then count the results. Use this whenever asked to count kubernetes resources. Prefer over bash for large queries - paginates via the Kubernetes API so large clusters don't overflow context. If you know the namespace or labels of the resources you need, pass namespace, label_selector and/or field_selector so filtering happens server-side; unscoped queries can be slow on large clusters. Returns a JSON object with keys: \"total_items_processed\", \"matches_found\" (number of matches), \"preview\" (first 10 results truncated to 200 chars), \"stderr\" (error output or null), \"scope\" (the resource, namespace and selectors actually queried), and \"notes\" (e.g. a namespace ignored for a cluster-scoped kind). The 'kind' parameter must be the plural form of the resource type (\"pods\" not \"pod\"). Use select() to filter objects before extracting properties; do not worry about escaping the jq_expr - it will be done by the system. e.g. .items[] | select(.spec.containers[].image | test(\"^gcr.io/\") | not) | .metadata.name\n",
+                    "parameters": {
+                      "properties": {
+                        "namespace": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Only count resources in this namespace. Ignored for cluster-scoped kinds such as nodes."
+                        },
+                        "label_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes label selector applied server-side, e.g. 'app=web,tier!=db' or 'env in (prod,staging)'."
+                        },
+                        "field_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes field selector applied server-side. All kinds support metadata.name and metadata.namespace; pods also support status.phase and spec.nodeName, e.g. 'status.phase!=Running'."
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "jq_expr": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "label_selector",
+                        "field_selector",
+                        "kind",
+                        "jq_expr"
+                      ],
+                      "type": "object",
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "fetch_pod_logs",
+                    "description": "Fetch logs for a Kubernetes pod from kubernetes/logs with support for regex filtering and exclusion patterns. Defaults: Fetches last 7 days of logs, limited to 100 most recent entries",
+                    "parameters": {
+                      "properties": {
+                        "pod_name": {
+                          "type": "string",
+                          "description": "The exact kubernetes pod name"
+                        },
+                        "namespace": {
+                          "type": "string",
+                          "description": "Kubernetes namespace"
+                        },
+                        "start_time": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "RFC3339 datetime (e.g. '2023-03-01T10:30:00Z') or negative number as string for seconds before end_time (e.g. '-3600'). Default: -604800 (last 7 days)"
+                        },
+                        "end_time": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "RFC3339 datetime (e.g. '2023-03-01T12:30:00Z'). Default: now."
+                        },
+                        "limit": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Maximum number of logs to return. Default: 100"
+                        },
+                        "filter": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Optional keyword/phrase or case-insensitive regex to match, e.g. filter='err|error|fatal|fail|exception|panic' for errors. If no results, broaden the pattern or drop the filter."
+                        },
+                        "exclude_filter": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Optional keyword or case-insensitive regex to exclude, e.g. exclude_filter='health|metrics|ping' to cut noise when hitting the log limit."
+                        }
+                      },
+                      "required": [
+                        "pod_name",
+                        "namespace",
+                        "start_time",
+                        "end_time",
+                        "limit",
+                        "filter",
+                        "exclude_filter"
+                      ],
+                      "type": "object",
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ],
+              "gen_ai.request.tool_choice": "auto",
+              "gen_ai.request.temperature": 1e-08,
+              "gen_ai.request.max_tokens": 65536
+            },
+            "call": {
+              "kind": "llm",
+              "index": 1,
+              "recorded": [
+                "freezereplay.response",
+                "gen_ai.input.messages",
+                "gen_ai.output.messages"
+              ]
+            }
+          },
+          {
+            "name": "execute_tool fetch_pod_logs",
             "attributes": {
               "gen_ai.operation.name": "execute_tool",
-              "gen_ai.tool.name": "get_recent_deployments",
-              "gen_ai.tool.call.id": "call_933883287646768389"
+              "gen_ai.tool.name": "fetch_pod_logs",
+              "gen_ai.tool.call.id": "call_800f076698974572a8a50b844eae"
             },
             "call": {
               "kind": "tool",
@@ -542,22 +1075,56 @@
                 {
                   "type": "function",
                   "function": {
-                    "name": "get_pod_status",
-                    "description": "Return Kubernetes pod health, restart counts, resource limits, and termination reasons.",
+                    "name": "kubernetes_jq_query",
+                    "description": "Use kubectl to get json for all resources of a specific kind and filter with jq. Prefer over bash for large queries - paginates via the Kubernetes API so large clusters don't overflow context. If you know the namespace or labels of the resources you need, pass namespace, label_selector and/or field_selector so filtering happens server-side; unscoped queries can be slow on large clusters. Returns a JSON object with keys: \"total_items_processed\", \"matches_found\", \"results\" (array of matching resources), \"stderr\" (error output or null), \"scope\" (the resource, namespace and selectors actually queried), and \"notes\" (e.g. a namespace ignored for a cluster-scoped kind). The 'kind' parameter must be the plural form of the resource type (e.g., \"pods\" not \"pod\", \"jobs\" not \"job\"). Do not worry about escaping the jq_expr - it will be done by the system. Example: .items[] | .spec.containers[].image | select(test(\"^gcr.io/\") | not)\n",
                     "parameters": {
                       "properties": {
                         "namespace": {
-                          "type": "string",
-                          "description": "Kubernetes namespace, e.g. 'prod'."
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Only query resources in this namespace. Ignored for cluster-scoped kinds such as nodes."
                         },
-                        "service": {
-                          "type": "string",
-                          "description": "Service or deployment name, e.g. 'checkout-api'."
+                        "label_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes label selector applied server-side, e.g. 'app=web,tier!=db' or 'env in (prod,staging)'."
+                        },
+                        "field_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes field selector applied server-side. All kinds support metadata.name and metadata.namespace; pods also support status.phase and spec.nodeName, e.g. 'status.phase!=Running'."
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "jq_expr": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "namespace",
-                        "service"
+                        "label_selector",
+                        "field_selector",
+                        "kind",
+                        "jq_expr"
                       ],
                       "type": "object",
                       "additionalProperties": false
@@ -568,48 +1135,214 @@
                 {
                   "type": "function",
                   "function": {
-                    "name": "get_pod_logs",
-                    "description": "Fetch recent container logs (including previous crashed instance) for a Kubernetes pod.",
+                    "name": "kubernetes_tabular_query",
+                    "description": "Extract specific fields from Kubernetes resources in tabular format with optional filtering. Returns a JSON object with keys: \"count\" (number of rows), \"header\" (column header line), \"rows\" (array of data rows), \"stderr\" (error output or null), \"scope\" (the namespace and selectors actually queried), and \"notes\" (e.g. a namespace ignored for a cluster-scoped kind). Only requested fields are transmitted, so it works well on large clusters. If you know the namespace or labels of the resources you need, pass namespace, label_selector and/or field_selector so filtering happens server-side; unscoped queries can be slow on large clusters. Column specification format: HEADER:FIELD_PATH,HEADER2:FIELD_PATH2,... e.g. NAME:.metadata.name,STATUS:.status.phase,IMAGE:.spec.containers[0].image Optional filter_pattern matches any column (grep regex), e.g. filter_pattern=\"Running\".\nLIMITATIONS - not allowed characters in columns: ' / ; and newline. Label keys containing dots or slashes (e.g. kubernetes.io/arch, app.kubernetes.io/name) CANNOT be queried with this tool because dots are path separators in JSONPath and slashes are forbidden characters. Use kubernetes_jq_query instead for labels with special characters, e.g.: .items[] | {name: .metadata.name, arch: .metadata.labels[\"kubernetes.io/arch\"]} Similarly, use .status.nodeInfo.architecture instead of .metadata.labels[\"kubernetes.io/arch\"] when possible.\n",
                     "parameters": {
                       "properties": {
                         "namespace": {
-                          "type": "string",
-                          "description": "Kubernetes namespace, e.g. 'prod'."
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Only query resources in this namespace. Ignored for cluster-scoped kinds such as nodes."
                         },
+                        "label_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes label selector applied server-side, e.g. 'app=web,tier!=db' or 'env in (prod,staging)'. Unlike columns, label keys with dots or slashes work here."
+                        },
+                        "field_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes field selector applied server-side. All kinds support metadata.name and metadata.namespace; pods also support status.phase and spec.nodeName, e.g. 'status.phase!=Running'."
+                        },
+                        "filter_pattern": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "grep -E regex matched against each output row, e.g. 'Running'."
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "columns": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "label_selector",
+                        "field_selector",
+                        "filter_pattern",
+                        "kind",
+                        "columns"
+                      ],
+                      "type": "object",
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "kubernetes_count",
+                    "description": "Use kubectl to apply a jq filter and then count the results. Use this whenever asked to count kubernetes resources. Prefer over bash for large queries - paginates via the Kubernetes API so large clusters don't overflow context. If you know the namespace or labels of the resources you need, pass namespace, label_selector and/or field_selector so filtering happens server-side; unscoped queries can be slow on large clusters. Returns a JSON object with keys: \"total_items_processed\", \"matches_found\" (number of matches), \"preview\" (first 10 results truncated to 200 chars), \"stderr\" (error output or null), \"scope\" (the resource, namespace and selectors actually queried), and \"notes\" (e.g. a namespace ignored for a cluster-scoped kind). The 'kind' parameter must be the plural form of the resource type (\"pods\" not \"pod\"). Use select() to filter objects before extracting properties; do not worry about escaping the jq_expr - it will be done by the system. e.g. .items[] | select(.spec.containers[].image | test(\"^gcr.io/\") | not) | .metadata.name\n",
+                    "parameters": {
+                      "properties": {
+                        "namespace": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Only count resources in this namespace. Ignored for cluster-scoped kinds such as nodes."
+                        },
+                        "label_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes label selector applied server-side, e.g. 'app=web,tier!=db' or 'env in (prod,staging)'."
+                        },
+                        "field_selector": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Kubernetes field selector applied server-side. All kinds support metadata.name and metadata.namespace; pods also support status.phase and spec.nodeName, e.g. 'status.phase!=Running'."
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "jq_expr": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "label_selector",
+                        "field_selector",
+                        "kind",
+                        "jq_expr"
+                      ],
+                      "type": "object",
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "fetch_pod_logs",
+                    "description": "Fetch logs for a Kubernetes pod from kubernetes/logs with support for regex filtering and exclusion patterns. Defaults: Fetches last 7 days of logs, limited to 100 most recent entries",
+                    "parameters": {
+                      "properties": {
                         "pod_name": {
                           "type": "string",
-                          "description": "Full pod name, or service prefix like 'checkout-api'."
-                        }
-                      },
-                      "required": [
-                        "namespace",
-                        "pod_name"
-                      ],
-                      "type": "object",
-                      "additionalProperties": false
-                    },
-                    "strict": true
-                  }
-                },
-                {
-                  "type": "function",
-                  "function": {
-                    "name": "get_recent_deployments",
-                    "description": "List recent rollout revisions, image tags, config changes, and memory limits for a service.",
-                    "parameters": {
-                      "properties": {
+                          "description": "The exact kubernetes pod name"
+                        },
                         "namespace": {
                           "type": "string",
-                          "description": "Kubernetes namespace, e.g. 'prod'."
+                          "description": "Kubernetes namespace"
                         },
-                        "service": {
-                          "type": "string",
-                          "description": "Service or deployment name, e.g. 'checkout-api'."
+                        "start_time": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "RFC3339 datetime (e.g. '2023-03-01T10:30:00Z') or negative number as string for seconds before end_time (e.g. '-3600'). Default: -604800 (last 7 days)"
+                        },
+                        "end_time": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "RFC3339 datetime (e.g. '2023-03-01T12:30:00Z'). Default: now."
+                        },
+                        "limit": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Maximum number of logs to return. Default: 100"
+                        },
+                        "filter": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Optional keyword/phrase or case-insensitive regex to match, e.g. filter='err|error|fatal|fail|exception|panic' for errors. If no results, broaden the pattern or drop the filter."
+                        },
+                        "exclude_filter": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Optional keyword or case-insensitive regex to exclude, e.g. exclude_filter='health|metrics|ping' to cut noise when hitting the log limit."
                         }
                       },
                       "required": [
+                        "pod_name",
                         "namespace",
-                        "service"
+                        "start_time",
+                        "end_time",
+                        "limit",
+                        "filter",
+                        "exclude_filter"
                       ],
                       "type": "object",
                       "additionalProperties": false
@@ -624,7 +1357,7 @@
             },
             "call": {
               "kind": "llm",
-              "index": 1,
+              "index": 2,
               "recorded": [
                 "freezereplay.response",
                 "gen_ai.input.messages",
