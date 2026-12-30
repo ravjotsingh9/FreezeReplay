@@ -109,3 +109,18 @@ def test_only_check_takes_an_agent_config_with_a_self_replay(project: Path, caps
         main(["check", "--self-replay", "--agent-config", config])
     assert stopped.value.code == 2
     assert "not allowed with argument" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", [True, False], ids=["command", "check()"])
+def test_an_update_uses_the_redaction_rules_of_the_policy_file(command: bool, project: Path, capsys) -> None:
+    write_agent(project, "refund-1842", OTHER_ANSWER.replace("Something else", "See TCK-12345"))
+    # Not freezereplay.yaml: a redactor without rules reads that file by itself.
+    (project / "rules.yaml").write_text("redact_patterns:\n  - ticket: 'TCK-\\d+'\n", encoding="utf-8")
+    if command:
+        verdict = _command(capsys, "--update", "--policy", "rules.yaml")
+    else:
+        verdict = freezereplay.check(update=True, policy="rules.yaml")
+    assert verdict["verdict"] == "pass"
+    recording = (project / "frozen" / "refund-1842.json").read_text(encoding="utf-8")
+    assert "TCK-12345" not in recording
+    assert json.loads(recording)["final_answer"] == "See <redacted:ticket:1>"

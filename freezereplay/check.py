@@ -382,9 +382,10 @@ def run_check(
 ) -> CheckResult:
     """Run every step of a check, for ``check()`` and for the ``freezereplay check`` command.
 
-    An unexpected error from the agent is raised. Three things depend on ``command_line``. The command uses
+    An unexpected error from the agent is raised. Four things depend on ``command_line``. The command uses
     ``replay`` from the agent config when ``out`` is not given. It settles the replay path before it reads the
-    policy file, and ``check()`` does so after. And only the command gets the replay back under ``replay_only``.
+    policy file, and ``check()`` does so after. Only the command gets the replay back under ``replay_only``.
+    And the temporary folder has another name prefix.
     """
     unusable = _option_problem(agent=agent, agent_config=agent_config, self_replay=state.self_replay, update=update)
     if unusable:
