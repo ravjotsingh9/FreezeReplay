@@ -6,29 +6,33 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from conftest import EXAMPLE, Run
 
 RECORDING = EXAMPLE / "frozen" / "k8s-checkout-oom.json"
+RECORDINGS = sorted((EXAMPLE / "frozen").glob("*.json"))
 HOLMESGPT_TOOLS = {"kubernetes_jq_query", "kubernetes_tabular_query", "kubernetes_count", "fetch_pod_logs"}
 NO_CLUSTER = 'case "$*" in "version --client"*) exit 0;; esac\necho "no cluster" >&2; exit 1'
 
 
-def check(run: Run, example: Path, tmp_path: Path):
+def check(run: Run, example: Path, tmp_path: Path, *options: str | Path):
     config = example / "freezereplay.agent.yaml"
-    return run("-m", "freezereplay", "check", "--agent-config", config, "--out", tmp_path / "replay.json")
+    return run("-m", "freezereplay", "check", "--agent-config", config, "--out", tmp_path / "replay.json", *options)
 
 
-def test_the_recording_uses_only_the_tools_of_holmesgpt() -> None:
-    names = {call["name"] for call in json.loads(RECORDING.read_text())["tool_calls"]}
+@pytest.mark.parametrize("recording", RECORDINGS, ids=lambda path: path.stem)
+def test_a_recording_uses_only_the_tools_of_holmesgpt(recording: Path) -> None:
+    names = {call["name"] for call in json.loads(recording.read_text())["tool_calls"]}
     assert names
     assert names <= HOLMESGPT_TOOLS
 
 
-def test_the_recording_replays_without_a_cluster(
-    run: Run, commands: Callable[[str, str], Path], tmp_path: Path
+@pytest.mark.parametrize("recording", RECORDINGS, ids=lambda path: path.stem)
+def test_every_recording_replays_without_a_cluster(
+    run: Run, commands: Callable[[str, str], Path], tmp_path: Path, recording: Path
 ) -> None:
     calls = commands("kubectl", NO_CLUSTER)
-    result = check(run, EXAMPLE, tmp_path)
+    result = check(run, EXAMPLE, tmp_path, "--frozen", recording)
     assert result.returncode == 0, result.stderr
     assert "PASS" in result.stdout + result.stderr
     assert [call for call in calls.read_text().splitlines() if not call.startswith("version --client")] == []
