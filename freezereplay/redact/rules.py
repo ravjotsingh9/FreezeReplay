@@ -1,13 +1,22 @@
-"""What counts as a secret: the built-in rules, and the ones that a project adds or turns off."""
+"""What counts as a secret, and what may change on every run: the built-in rules, and those of a project."""
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Collection, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from freezereplay.policy import DEFAULT_POLICY_PATH, REDACT_OPTIONS, PolicyError, read_policy_file
-from freezereplay.redact.placeholders import PLACEHOLDER
+from freezereplay.policy import (
+    CHANGING_VALUES,
+    DEFAULT_POLICY_PATH,
+    PATTERN_OPTIONS,
+    RULE_OPTIONS,
+    PolicyError,
+    read_policy_file,
+)
+from freezereplay.redact.placeholders import PLACEHOLDER, json_value
 
 SECRET_FIELD = "secret-field"
 EMAIL = "email"
@@ -50,6 +59,25 @@ EMAIL_PATTERN = (
 )
 BUILT_IN = (SECRET_FIELD, *CREDENTIALS, EMAIL)
 
+# What ``changing_values`` knows by name. A match is a whole value, not a part of a longer number or word.
+# Unlike in a secret, an underscore may stand next to it, as in ``report_2026-12-30.csv``.
+_VALUE_START = START.replace("0-9_]", "0-9]")
+CHANGING = {
+    "date": _VALUE_START + r"(?<![0-9][-.])[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])"
+    r"(?:(?=T[0-9]{2}:)|(?![A-Za-z0-9]|[-.][0-9]))",
+    # The first line keeps out network addresses. Only a time with seconds can have an offset, as 09:00-12:00 is a range.
+    "time": r"(?:" + _VALUE_START + r"|(?<=[0-9]T))(?<![0-9][:.])(?<![0-9A-Fa-f:]{2}:)"
+    r"(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?(?:[+-][0-9]{2}:[0-9]{2})?)?Z?"
+    r"(?![A-Za-z0-9]|[:.][0-9A-Za-z])",
+    "uuid": _VALUE_START + r"[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}(?![A-Za-z0-9])",
+}
+# A string in JSON text. The group is there when it is the name of a field.
+_JSON_STRING = re.compile(r"\"[^\"\\]*(?:\\.[^\"\\]*)*\"(\s*:)?")
+# What stands for one character inside such a string. Two escapes can be one character, such as an emoji.
+_JSON_CHARACTER = re.compile(
+    r"\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\.|[^\\]", re.DOTALL
+)
+
 
 class RedactionError(ValueError):
     """The rules are not valid, or a file would still hold a value that must be redacted."""
@@ -68,10 +96,13 @@ class _Span(NamedTuple):
 
 
 class Rules:
-    """The built-in rules, plus what a project adds or turns off in ``freezereplay.yaml``."""
+    """The built-in rules, plus what a project adds or turns off in ``freezereplay.yaml``.
+
+    ``changing`` holds the rules for values that a check ignores. They are not redacted.
+    """
 
     def __init__(self, options: dict[str, Any] | None = None) -> None:
-        lists = {name: _texts(name, (options or {}).get(name)) for name in REDACT_OPTIONS}
+        lists = {name: _texts(name, (options or {}).get(name)) for name in RULE_OPTIONS}
         self.off = lists["redact_off"]
         self.allowed = lists["redact_allow_credentials"]
         _known("redact_off", self.off, BUILT_IN)
@@ -80,10 +111,19 @@ class Rules:
         if "" in self._fields:
             raise RedactionError("redact_fields has a name with no letters or digits")
 
-        self._project = [_project_rule(item) for item in lists["redact_patterns"]]
-        names = [rule.name for rule in self._project]
-        if len({*names, *BUILT_IN}) != len(names) + len(BUILT_IN):
-            raise RedactionError("redact_patterns uses a name twice, or the name of a built-in rule")
+        self._project = [_project_rule("redact_patterns", item) for item in lists["redact_patterns"]]
+        _no_name_twice("redact_patterns", [rule.name for rule in self._project], BUILT_IN)
+
+        # An item without a pattern names a built-in rule. The order stays, because the first rule wins.
+        items = lists[CHANGING_VALUES]
+        named = [item for item in items if isinstance(item, str) and ":" not in item]
+        _known(CHANGING_VALUES, named, CHANGING, ". To add a rule of your own, write `name: pattern`")
+        self.changing = [
+            _Rule(item, re.compile(CHANGING[item])) if item in named else _project_rule(CHANGING_VALUES, item)
+            for item in items
+        ]
+        names = [rule.name for rule in self.changing]
+        _no_name_twice(CHANGING_VALUES, names, CHANGING.keys() - set(named))
 
         self._patterns: list[_Rule] = []
         built_in_names = self._on(SECRET_FIELD)
@@ -118,15 +158,30 @@ class Rules:
             # A replaced value can uncover one that was glued to it, so look until nothing is new.
             before = len(found)
             for rule in self._patterns:
-                group = "v" if "v" in rule.pattern.groupindex else 0
                 for start, end in gaps_between(taken, len(text)):
-                    for match in rule.pattern.finditer(text[start:end]):
-                        if match.group(group):
-                            first, last = match.span(group)
-                            found.append(_Span(start + first, start + last, rule.name, match.group(group)))
+                    found += _matches(rule, text, start, end)
                 taken = sorted({*taken, *((span.start, span.end) for span in found)})
             if len(found) == before:
                 return sorted(found)
+
+    def changing_spans(self, text: str, redacted: list[_Span]) -> list[_Span]:
+        """Return the ordered matches of the ``changing`` rules, outside of placeholders and ``redacted``, the ``spans`` of the text.
+
+        Names of fields in JSON text do not count, because a check compares names exactly.
+        """
+        names, taken = bytearray(len(text)), bytearray(len(text))
+        for start, end in _field_names(text):
+            names[start:end] = b"\1" * (end - start)
+        secrets = [match.span() for match in PLACEHOLDER.finditer(text)]
+        secrets += [(span.start, span.end) for span in redacted]
+        found: list[_Span] = []
+        for start, end in gaps_between(sorted(secrets), len(text)):
+            for rule in self.changing:
+                for span in _matches(rule, text, start, end):
+                    if 0 in names[span.start : span.end] and 1 not in taken[span.start : span.end]:
+                        taken[span.start : span.end] = b"\1" * len(span.value)
+                        found.append(span)
+        return sorted(found)
 
 
 def load_rules(path: Path | None = None, *, required: bool = False) -> Rules:
@@ -138,6 +193,31 @@ def load_rules(path: Path | None = None, *, required: bool = False) -> Rules:
         raise RedactionError(str(exc)) from exc
     except RedactionError as exc:
         raise RedactionError(f"{source}: {exc}") from exc
+
+
+def _matches(rule: _Rule, text: str, start: int, end: int) -> Iterator[_Span]:
+    """What a rule finds in one part of a text."""
+    group = "v" if "v" in rule.pattern.groupindex else 0
+    for match in rule.pattern.finditer(text[start:end]):
+        if match.group(group):
+            first, last = match.span(group)
+            yield _Span(start + first, start + last, rule.name, match.group(group))
+
+
+def _field_names(text: str) -> Iterator[tuple[int, int]]:
+    """Where the names of fields are in JSON text, also in JSON text inside its strings."""
+    if json_value(text) is None:
+        return
+    for match in _JSON_STRING.finditer(text):
+        if match.group(1):
+            yield match.span()
+        elif '\\"' in match.group():  # Without an escaped quote there is no name inside.
+            inner = list(_field_names(json.loads(match.group())))
+            if inner:
+                start = match.start() + 1
+                places = [start + part.start() for part in _JSON_CHARACTER.finditer(match.group()[1:-1])]
+                places.append(match.end() - 1)
+                yield from ((places[first], places[last]) for first, last in inner)
 
 
 def attribute_name(key: str) -> str:
@@ -197,7 +277,7 @@ def _assignments(built_in: bool, extra: list[str]) -> list[re.Pattern[str]]:
     return [re.compile(pattern) for pattern in patterns]
 
 
-def _project_rule(item: Any) -> _Rule:
+def _project_rule(option: str, item: Any) -> _Rule:
     if isinstance(item, dict):
         # YAML reads `- name: pattern` as a mapping. It has already dropped the quotes.
         name, text = next(iter(item.items())) if len(item) == 1 else ("", "")
@@ -208,30 +288,35 @@ def _project_rule(item: Any) -> _Rule:
             text = text[1:-1]
     if not text or not isinstance(text, str) or not re.fullmatch(r"[a-z0-9-]+", name):
         raise RedactionError(
-            "write each redact_patterns item as `name: pattern`, with a name like customer-number. "
+            f"write each {option} item as `name: pattern`, with a name like customer-number. "
             "Put a pattern that starts with [ or { in single quotes"
         )
     if "\b" in text:
-        raise RedactionError(f"redact_patterns {name} holds a backspace. Use single quotes, so that \\b stays as it is")
+        raise RedactionError(f"{option} {name} holds a backspace. Use single quotes, so that \\b stays as it is")
     try:
         pattern = re.compile(text)
     except re.error as exc:
-        raise RedactionError(f"redact_patterns {name} is not a valid pattern: {exc}") from exc
+        raise RedactionError(f"{option} {name} is not a valid pattern: {exc}") from exc
     if pattern.search(""):
-        raise RedactionError(f"redact_patterns {name} matches empty text")
+        raise RedactionError(f"{option} {name} matches empty text")
     return _Rule(name, pattern)
 
 
 def _texts(name: str, value: Any) -> list[Any]:
     if value is None:
         return []
-    kinds = (str, int, dict) if name == "redact_patterns" else (str, int)
+    kinds = (str, int, dict) if name in PATTERN_OPTIONS else (str, int)
     if not isinstance(value, list) or not all(isinstance(item, kinds) and str(item).strip() for item in value):
         raise RedactionError(f"{name} must be a list of names, one `- item` per line")
     return [item if isinstance(item, dict) else str(item) for item in value]
 
 
-def _known(option: str, names: list[str], choices: Any) -> None:
+def _no_name_twice(option: str, names: list[str], built_in: Collection[str] = ()) -> None:
+    if len({*names, *built_in}) != len(names) + len(built_in):
+        raise RedactionError(f"{option} uses a name twice, or the name of a built-in rule")
+
+
+def _known(option: str, names: list[str], choices: Any, advice: str = "") -> None:
     unknown = [name for name in names if name not in choices]
     if unknown:
-        raise RedactionError(f"{option} has no rule called {', '.join(unknown)}. Rules: {', '.join(choices)}")
+        raise RedactionError(f"{option} has no rule called {', '.join(unknown)}. Rules: {', '.join(choices)}{advice}")

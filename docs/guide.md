@@ -255,6 +255,7 @@ With `--json`, `stdout` emits a single JSON [verdict](glossary.md#verdict) objec
   - `"agent_error"` for an unexpected exception raised while importing or running the agent (including `sys.exit` before returning an answer when no replay miss occurred; `sys.exit` while the agent file is loading is a `"config_error"`), or when the replay cannot be written because a value that must be redacted is still in it. For unexpected exceptions, `context` includes only the exception type name (unredacted message omitted) and the full traceback is written to `stderr`.
   - `"frozen_run_miss"` when the agent ran and diverged from a recorded call or left recorded calls unconsumed.
   - A comparison or policy drift kind (`changed_answer`, `changed_field`, `changed_arguments`, `missing_span`, `extra_span`, `reordered_children`, `renamed_span`, `token_budget`, `cost_budget`).
+- `changing_values` is the number of [changing values](#values-that-change-on-every-run) that differed and were ignored. It is included only when the policy sets `changing_values` and tree comparison ran.
 - `compare`, `token_delta`, and `cost_delta` are included only when tree comparison ran; they are omitted with `--replay-only` or when replay aborted early.
 - `updated` (`true`) and `frozen_path` are included only after a successful `--update`.
 - Invalid CLI flags leave `stdout` empty, print the argparse error to `stderr`, and exit with code `2`.
@@ -342,6 +343,7 @@ Run the suite normally with `pytest`, or refresh recordings after an intentional
 | `max_token_increase` | not set | Fail when total tokens grow by more than this. Needs `--reference` |
 | `max_cost_increase` | not set | Fail when cost grows by more than this. Needs `--reference` |
 | `cost_per_1k_input_tokens`, `cost_per_1k_output_tokens` | `0.0` | Rates used to compute cost |
+| `changing_values` | `[]` | Values that may differ on each run, such as dates and IDs. See [Values that change on every run](#values-that-change-on-every-run) |
 | `redact_*` | not set | Redaction rules. See [Recordings](recordings.md) |
 
 An unknown key is an error, so a typo is not ignored.
@@ -361,7 +363,36 @@ In a normal `check`, `allowed_changed_fields` applies only to span attributes th
 - Non-replayed request settings and metadata: `gen_ai.request.*` attributes other than `gen_ai.request.model` (for example, `gen_ai.request.temperature` or `gen_ai.request.metadata.run_id`).
 - Provider label drift (such as `gen_ai.provider.name` when comparing against a run from another provider).
 
-Prompt changes (`gen_ai.input.messages`), model changes (`gen_ai.request.model`), tool name or argument changes (`gen_ai.tool.name`, `gen_ai.tool.call.arguments`), and extra model or tool calls routed through FreezeReplay stop during replay before policy evaluation runs. Record the agent again when those intentionally change.
+Prompt changes (`gen_ai.input.messages`), model changes (`gen_ai.request.model`), tool name or argument changes (`gen_ai.tool.name`, `gen_ai.tool.call.arguments`), and extra model or tool calls routed through FreezeReplay stop during replay before policy evaluation runs. Record the agent again when those intentionally change. For a date or an ID inside a prompt or a tool argument, use `changing_values`.
+
+### Values that change on every run
+
+Many agents put today's date, a time, or a random ID in a prompt or a tool call. List those kinds of values, and a check accepts a new one in the same place:
+
+```yaml
+changing_values:
+  - date                       # 2026-12-30
+  - time                       # 10:30, 10:30:00, 10:30:00.123Z, 10:30:00+02:00
+  - uuid                       # 550e8400-e29b-41d4-a716-446655440000
+  - run-id: \brun-[0-9]+\b     # your own, as in redact_patterns
+```
+
+With `date` in the list, `Today is 2026-12-30. Find open orders.` matches `Today is 2026-12-31. Find open orders.`, but not `Today is 2026-12-31. List all orders.` For a date-time such as `2026-12-30T10:30:00Z`, list both `date` and `time`.
+
+- **Where it applies:** One list covers the whole run: prompts, system instructions, tool definitions, tool arguments, tool call IDs, the names of your own steps, and the final answer. It works inside longer text, lists, objects, and JSON text. A match is a whole value: `report_2026-12-30.csv` holds a date, and `12026-12-30` does not.
+- **What is still compared:** All text around the values, how many there are, and their order. Also field names, numbers such as `5` or `20261230`, settings, the name of an agent, and the name of the model or tool that is called. A date there is often a version, as in `gpt-4o-2024-08-06`. Only the call itself is compared that way. In other places a name is text like any other, so with `date` a check accepts a new date in the name of a tool in the tool definitions, or in an earlier tool call in the messages.
+- **What the agent gets:** The recorded answers, with their real values. The recording keeps them too.
+- **Values that were equal** in the recording may differ in the check.
+- **The result** says how many values differed and were ignored, as in `PASS (3 calls, 0 drifts, 2 changing values)`. The same change at several places counts once. When a check fails, the message shows the recorded value in place of the new one, so only the real change stands out.
+- **Parallel calls:** A call gets the answer of an exact match first, and then of the first recorded call that fits. When parallel calls differ only in a changing value, they can get each other's answers. For example, calls for December 30 and 31 are recorded, and the next day the agent asks for December 31 and January 1. A later call that depends on those answers then fails. A fixed clock, as below, avoids this.
+- **JSON text with a secret:** When the value of a secret field in JSON text is not text, as in `{"token": 5, "day": "2026-12-30"}`, the whole JSON text is compared exactly, so a new date there fails.
+- **Other formats**, such as `12/30/2026`, `December 30`, or `Tuesday`, need a rule of your own. A length of time, such as `3 days ago`, is not covered. A pattern for any number would hide too much.
+
+**This can hide a mistake.** With `date` in the list, a check also passes when the agent sends a wrong date, for example a wrong refund date in a tool argument. `time` also hides a changed time zone or form, such as `10:30:00+02:00` and `10:30:00+05:00`, or `10:30:00Z` and `10:30`. And it matches a score or a ratio such as `10:30`. So the setting is off by default. Do not use it when the agent works out dates or IDs that have to be right. Instead, fix the clock and the random IDs in your agent's own test, for example with [freezegun](https://github.com/spulec/freezegun), both when you record and when you check. Then every value is compared.
+
+`redact_patterns` is for private data, not for this. It replaces a value in the recording, so the agent gets `<redacted:date:1>` back instead of a date, and values that were equal have to stay equal. If a value matches both, it is redacted.
+
+`changing_values` applies to `freezereplay check`, `freezereplay.check()`, and the pytest plugin. `freezereplay compare` does not use it.
 
 ### Token and cost limits
 
@@ -378,7 +409,7 @@ freezereplay check --reference runs/old.json
 
 The file is normal YAML, or JSON if its name ends in `.json`. `schema_version` must be `freezereplay.policy.v1`, or left out.
 
-Put a `redact_patterns` pattern in single quotes if it holds `: ` or ` #`, or starts with a special character such as `[`. For a pattern with a backslash, use single quotes or none. Aliases, tags, repeated keys, nested values, and values over several lines are errors.
+Put a `redact_patterns` or `changing_values` pattern in single quotes if it holds `: ` or ` #`, or starts with a special character such as `[`. For a pattern with a backslash, use single quotes or none. Aliases, tags, repeated keys, nested values, and values over several lines are errors.
 
 ## Public API
 

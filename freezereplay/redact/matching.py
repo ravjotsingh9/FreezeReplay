@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from copy import copy
-from typing import Any
+from functools import lru_cache, partial
+from typing import Any, NamedTuple
 
 from freezereplay.redact.placeholders import (
     PLACEHOLDER,
@@ -15,10 +16,27 @@ from freezereplay.redact.placeholders import (
     renamed_in,
 )
 from freezereplay.redact.replace import Replacer
+from freezereplay.redact.rules import Rules, _Span
+
+# The values that a check ignored: the rule, the recorded value, and the new one.
+Ignored = set[tuple[str, str, str]]
+
+
+class _Found(NamedTuple):
+    """What the rules find in one text."""
+
+    changing: list[_Span]
+    secrets: list[tuple[str, str]]
+    hidden: bool  # A secret that the patterns for text miss, such as a list in JSON text.
 
 
 class Redactor(Replacer):
     """Redacts, and links the real values of a replay to the placeholders of its recording."""
+
+    def __init__(self, rules: Rules | None = None) -> None:
+        super().__init__(rules)
+        # A check of parallel calls looks at the same texts many times. Forks share the cache.
+        self._find = lru_cache(maxsize=4096)(partial(_find, self.rules))
 
     def fork(self) -> Redactor:
         """A copy whose new links can be dropped, or kept with ``adopt``."""
@@ -161,6 +179,59 @@ class Redactor(Replacer):
                     self._link(*values[match.group()], partner.group())
         return new
 
+    # Values that change on every run
+
+    def with_recorded(self, recorded: Any, new: Any, ignored: Ignored | None = None) -> Any:
+        """Return ``new`` with the recorded values in place of its ``changing_values``.
+
+        What still differs after that is a real change. ``ignored`` collects the values that differed.
+        """
+        if not self.rules.changing:
+            return new
+        return self.fork()._with_recorded(recorded, new, set() if ignored is None else ignored)
+
+    def _with_recorded(self, recorded: Any, new: Any, ignored: Ignored) -> Any:
+        if isinstance(recorded, dict) and isinstance(new, dict):
+            recorded_keys = {partner: key for key, partner in self._partners(recorded, new)}
+            return {
+                key: self._with_recorded(recorded[recorded_keys[key]], item, ignored)
+                if key in recorded_keys and not self.rules.is_secret_name(key)
+                else item
+                for key, item in new.items()
+            }
+        if isinstance(recorded, list) and isinstance(new, list):
+            return [
+                *(self._with_recorded(before, after, ignored) for before, after in zip(recorded, new, strict=False)),
+                *new[len(recorded) :],
+            ]
+        if isinstance(recorded, str) and isinstance(new, str) and recorded != new:
+            return self._text_with_recorded(recorded, new, ignored)
+        return new
+
+    def _text_with_recorded(self, recorded: str, new: str, ignored: Ignored) -> str:
+        before, (after, secrets, hidden) = self._find(recorded).changing, self._find(new)
+        if hidden or [span.rule for span in before] != [span.rule for span in after]:
+            return new
+        pieces, position, length = [], 0, 0
+        expected = []
+        for old, span in zip(before, after, strict=True):
+            pieces += [new[position : span.start], old.value]
+            start = length + span.start - position
+            length = start + len(old.value)
+            expected.append(old._replace(start=start, end=length))
+            position = span.end
+        text = "".join([*pieces, new[position:]])
+        # A pattern can depend on the text around it, so look again. The places have to be the same, and so has
+        # what is redacted.
+        if self._find(text) != _Found(expected, secrets, False):
+            return new
+        ignored.update(
+            (old.rule, old.value, span.value)
+            for old, span in zip(before, after, strict=True)
+            if old.value != span.value
+        )
+        return text
+
     # The finished replay
 
     def settle(self, recorded: Any, new: Any, known: frozenset[str] = frozenset()) -> Any:
@@ -175,3 +246,12 @@ class Redactor(Replacer):
             if free and old.group(1) == fresh.group(1) and old.group() not in renamed.values():
                 renamed.setdefault(fresh.group(), old.group())
         return renamed_in(new, renamed)
+
+
+def _find(rules: Rules, text: str) -> _Found:
+    secrets = rules.spans(text)
+    hidden = False
+    if json_value(text) is not None:
+        alone = Replacer(rules)
+        hidden = alone.value(text) != alone.text(text)
+    return _Found(rules.changing_spans(text, secrets), [(span.rule, span.value) for span in secrets], hidden)

@@ -31,6 +31,10 @@ DEFAULT_POLICY: dict[str, Any] = {
 }
 # Read by ``freezereplay.redact``. They are named here so that a misspelled key can be rejected.
 REDACT_OPTIONS = ("redact_fields", "redact_patterns", "redact_off", "redact_allow_credentials")
+CHANGING_VALUES = "changing_values"
+RULE_OPTIONS = (*REDACT_OPTIONS, CHANGING_VALUES)
+# The lists in which an item can be a name and its pattern.
+PATTERN_OPTIONS = ("redact_patterns", CHANGING_VALUES)
 LISTS = ("allowed_changed_fields",)
 NUMBERS = {
     "max_token_increase": int,
@@ -45,7 +49,7 @@ class PolicyError(ValueError):
 
 
 class PolicyLoader(StrictYaml, yaml.SafeLoader):
-    """Reads keys and redaction rules as text, so that a pattern such as ``0x1F`` or ``1_000`` stays as written."""
+    """Reads keys and rules as text, so that a pattern such as ``0x1F`` or ``1_000`` stays as written."""
 
     def compose_node(self, parent: Any, index: Any) -> yaml.Node:
         event = self.peek_event()
@@ -55,7 +59,7 @@ class PolicyLoader(StrictYaml, yaml.SafeLoader):
             raise yaml.composer.ComposerError(None, None, problem, event.start_mark)
         node = super().compose_node(parent, index)
         is_key = index is None and parent is not None
-        is_rules = getattr(index, "value", None) in REDACT_OPTIONS and not isinstance(node, yaml.ScalarNode)
+        is_rules = getattr(index, "value", None) in RULE_OPTIONS and not isinstance(node, yaml.ScalarNode)
         if is_key or is_rules:
             _keep_text(node)
         return node
@@ -87,7 +91,7 @@ def load_policy(path: Path | None = None, *, required: bool = False) -> dict[str
 
 
 def load_policy_and_rules(path: Path | None = None, *, required: bool = False) -> tuple[dict[str, Any], Rules]:
-    """Read a policy file once and return both validated policy settings and redaction rules."""
+    """Read a policy file once and return both validated policy settings and the rules for values."""
     from freezereplay.redact.rules import RedactionError, Rules
 
     policy = deepcopy(DEFAULT_POLICY)
@@ -263,9 +267,9 @@ def _budget_failures(
 
 
 def _is_flat(key: str, value: Any) -> bool:
-    """Whether a value holds no other keys. A redaction rule under the wrong key would be ignored."""
+    """Whether a value holds no other keys. A rule under the wrong key would be ignored."""
     items = value if isinstance(value, list) else [value]
-    if key == "redact_patterns" and isinstance(value, list):
+    if key in PATTERN_OPTIONS and isinstance(value, list):
         # An item can be one name and its pattern.
         items = [item for item in items if not _is_named_text(item)]
     return not any(isinstance(item, (list, dict)) for item in items)
@@ -307,7 +311,7 @@ def read_policy_file(path: Path, *, required: bool = False) -> dict[str, Any] | 
         raise PolicyError(
             f"policy file {path}: schema_version must be {POLICY_SCHEMA}, or left out to use it, got {schema!r}"
         )
-    known = (*DEFAULT_POLICY, *REDACT_OPTIONS)
+    known = (*DEFAULT_POLICY, *RULE_OPTIONS)
     unknown = [key for key in payload if key not in known]
     if unknown:
         raise PolicyError(f"policy file {path}: unknown key {', '.join(unknown)}. Known keys: {', '.join(known)}")

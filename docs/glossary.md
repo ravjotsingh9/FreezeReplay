@@ -33,6 +33,10 @@ During replay, `ReplaySession` serves a deep copy of the matching fixture via th
 
 A numbered redaction token matching `<redacted:<rule>:<n>>` (for example, `<redacted:email:1>`) substituted before a run or frozen run is written (`freezereplay/redact/`). Within a recording, identical sensitive values receive the same number; during replay, a live value binds to the placeholder it matches on first use and must stay consistent in later calls.
 
+## Changing value
+
+A date, time, ID, or other text that a rule in `changing_values` matches (`freezereplay/redact/rules.py`). A check ignores a new value in the same place. Unlike a [placeholder](#placeholder), the real value stays in the recording, and the agent gets it back.
+
 ## Drift
 
 Any difference detected by `compare_trees` between the normalized reference span tree and the normalized replay span tree (`freezereplay/compare.py`). Recorded comparison drift kinds are `changed_answer`, `reordered_children`, `renamed_span`, `missing_span`, `extra_span`, `changed_arguments`, and `changed_field`.
@@ -45,11 +49,11 @@ A replay-time failure (`FrozenRunMiss`, reported with kind `frozen_run_miss`) ra
 
 ## Policy
 
-An optional YAML (or `.json`) configuration file (`schema_version: "freezereplay.policy.v1"`, defaulting to `freezereplay.yaml`) that sets redaction rules (`redact_fields`, `redact_patterns`, `redact_off`, `redact_allow_credentials`) and check evaluation rules (`allowed_changed_fields`, `max_token_increase`, `max_cost_increase`, `cost_per_1k_input_tokens`, and `cost_per_1k_output_tokens`) (`freezereplay/policy.py`). When no policy file is specified and `freezereplay.yaml` is absent, strict defaults fail on any drift (`allowed_changed_fields` defaults to `[]`).
+An optional YAML (or `.json`) configuration file (`schema_version: "freezereplay.policy.v1"`, defaulting to `freezereplay.yaml`) that sets redaction rules (`redact_fields`, `redact_patterns`, `redact_off`, `redact_allow_credentials`), values that may change (`changing_values`), and check evaluation rules (`allowed_changed_fields`, `max_token_increase`, `max_cost_increase`, `cost_per_1k_input_tokens`, and `cost_per_1k_output_tokens`) (`freezereplay/policy.py`). When no policy file is specified and `freezereplay.yaml` is absent, strict defaults fail on any drift (`allowed_changed_fields` defaults to `[]`).
 
 ## Verdict
 
-The JSON result object (`schema_version: "freezereplay.verdict.v1"`) produced by `freezereplay check` (written to stdout with `--json`). Its `verdict` field is `"pass"` or `"fail"`, accompanied by `first_drift`, `allowed`, `failures`, `mode` (`"agent"` or `"self_replay"`), and `agent_tested` (true only when `mode` is `"agent"` and the agent callable was invoked) (`freezereplay/policy.py`, `freezereplay/check.py`, `freezereplay/cli.py`). When tree comparison runs, it also includes `token_delta`, `cost_delta`, and `compare` (`schema_version: "freezereplay.compare.v1"`). After a successful `--update`, it includes `updated` and `frozen_path`. Early stops report distinct error kinds (`config_error`, `recording_error`, `agent_error`, or `frozen_run_miss`).
+The JSON result object (`schema_version: "freezereplay.verdict.v1"`) produced by `freezereplay check` (written to stdout with `--json`). Its `verdict` field is `"pass"` or `"fail"`, accompanied by `first_drift`, `allowed`, `failures`, `mode` (`"agent"` or `"self_replay"`), and `agent_tested` (true only when `mode` is `"agent"` and the agent callable was invoked) (`freezereplay/policy.py`, `freezereplay/check.py`, `freezereplay/cli.py`). When tree comparison runs, it also includes `token_delta`, `cost_delta`, and `compare` (`schema_version: "freezereplay.compare.v1"`). When the policy sets `changing_values`, it also includes how many of them were ignored. After a successful `--update`, it includes `updated` and `frozen_path`. Early stops report distinct error kinds (`config_error`, `recording_error`, `agent_error`, or `frozen_run_miss`).
 
 ## Parallel group
 

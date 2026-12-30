@@ -9,6 +9,7 @@ import os
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +26,13 @@ from freezereplay.agent_config import (
 from freezereplay.compare import compare_trees, line_up_parallel
 from freezereplay.files import InputError
 from freezereplay.freeze import DEFAULT_FROZEN_DIR, extract_frozen_run, frozen_path_for, load_recording, load_run
-from freezereplay.normalize import normalize_run
-from freezereplay.path import open_path, path_roots, walk_calls
+from freezereplay.normalize import CHANGING_ATTRS, normalize_run
+from freezereplay.path import call_kind, open_path, path_roots, walk_calls
 from freezereplay.policy import DEFAULT_POLICY_PATH, VERDICT_SCHEMA, PolicyError, apply_policy, load_policy_and_rules
 from freezereplay.record import SCHEMA_VERSION as RUN_SCHEMA
 from freezereplay.record import build_tree, record_run
 from freezereplay.redact import RedactionError, Redactor, Rules, load_rules, write_checked
+from freezereplay.redact.matching import Ignored
 from freezereplay.replay import (
     AgentError,
     FrozenRunMiss,
@@ -125,10 +127,12 @@ def compare_to_recording(
     reference_path: Path | None = None,
     rules: Rules | None = None,
     replayed: Redactor | None = None,
+    ignored: Ignored | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Normalize, align parallel span groups, and reconcile redaction placeholders between the reference and replay runs.
+    """Normalize, align parallel span groups, and reconcile changing values and redaction placeholders between the reference and replay runs.
 
     ``replayed`` is the ``Redactor`` instance from the replay session, carrying the placeholder-to-value bindings observed during replay.
+    ``ignored`` collects the changing values that differed.
     """
     redactor = Redactor(rules)
     # Replay numbered the values of the recording in this same order.
@@ -141,9 +145,44 @@ def compare_to_recording(
         reference = normalize_run(run, exact=True)
     replay = normalize_run(replay_run, exact=True)
     # Placeholders are matched by their place in the tree, so parallel spans have to be in place first.
-    replay["trace"]["roots"] = line_up_parallel(reference["trace"]["roots"], replay["trace"]["roots"])
+    roots = reference["trace"]["roots"]
+    if redactor.rules.changing:
+        lined_up = line_up_parallel(roots, replay["trace"]["roots"], partial(_restored_span, redactor))
+        replay["trace"]["roots"] = _restored_spans(redactor, roots, lined_up, ignored)
+        replay["final_answer"] = redactor.with_recorded(reference["final_answer"], replay["final_answer"], ignored)
+    else:
+        replay["trace"]["roots"] = line_up_parallel(roots, replay["trace"]["roots"])
     known = frozenset(replayed._values.keys() - replayed._issued) if replayed is not None else frozenset()
     return reference, redactor.settle(reference, replay, known)
+
+
+def _restored_span(
+    redactor: Redactor,
+    reference: dict[str, Any],
+    replay: dict[str, Any],
+    ignored: Ignored | None = None,
+) -> dict[str, Any]:
+    """The replay span with the recorded ``changing_values``, so that only other differences are left."""
+    recorded = reference["attributes"]
+    attributes = {
+        key: redactor.with_recorded(recorded.get(key), value, ignored) if key in CHANGING_ATTRS else value
+        for key, value in replay["attributes"].items()
+    }
+    # The name of a call holds the name of its model or tool.
+    is_call = call_kind(reference) or call_kind(replay)
+    name = replay["name"] if is_call else redactor.with_recorded(reference["name"], replay["name"], ignored)
+    children = _restored_spans(redactor, reference["children"], replay["children"], ignored)
+    return {**replay, "name": name, "attributes": attributes, "children": children}
+
+
+def _restored_spans(
+    redactor: Redactor,
+    reference: list[dict[str, Any]],
+    replay: list[dict[str, Any]],
+    ignored: Ignored | None,
+) -> list[dict[str, Any]]:
+    pairs = zip(reference, replay, strict=False)
+    return [*(_restored_span(redactor, old, new, ignored) for old, new in pairs), *replay[len(reference) :]]
 
 
 def _only_path(run: dict[str, Any]) -> dict[str, Any]:
@@ -459,14 +498,17 @@ def run_check(
     if replay_only:
         verdict = _pass_verdict(state)
     else:
+        ignored: Ignored = set()
         try:
             recorded = load_recording(target.frozen)
-            ref_tree, replay_tree = compare_to_recording(recorded, replay_run, reference_path, rules, redactor)
+            ref_tree, replay_tree = compare_to_recording(recorded, replay_run, reference_path, rules, redactor, ignored)
         except InputError as exc:
             return _stopped(state, "recording_error", exc, agent_tested=state.agent_tested)
         verdict = apply_policy(compare_trees(ref_tree, replay_tree), ref_tree, replay_tree, loaded_policy)
         verdict["mode"] = state.mode
         verdict["agent_tested"] = state.agent_tested
+        if rules.changing:
+            verdict["changing_values"] = len(ignored)
     return CheckResult(verdict, task_id=target.task_id, written=kept, replay_run=replay_run)
 
 

@@ -23,6 +23,7 @@ from freezereplay.adapters._common import _validated_output_messages
 from freezereplay.agent_config import AgentConfigError, NoAgentError, load_runner
 from freezereplay.freeze import load_recording
 from freezereplay.path import (
+    IDENTITY,
     LLM,
     TOOL,
     call_kind,
@@ -155,6 +156,7 @@ class ReplaySession:
     ran in parallel may come in any order.
     The first miss is final: every later call gets it again, so an agent cannot recover from it.
     A redacted value in the recording matches the real one, and a miss shows neither.
+    A value that a rule in ``changing_values`` covers may differ, except in the name of the model or tool.
     """
 
     def __init__(
@@ -185,12 +187,10 @@ class ReplaySession:
             if not encoded:
                 self.miss = self._explain_not_json(kind, sent, ready)
                 raise self.miss
-            for position in ready:
+            for position, values in self._candidates(kind, request, ready):
                 step = self._steps[position]
                 links = self.redactor.fork()
-                if step.kind == kind and all(
-                    links.matches(step.fixture.get(field), value) for field, value in request.items()
-                ):
+                if all(links.matches(step.fixture.get(field), value) for field, value in values.items()):
                     self.redactor.adopt(links)
                     self._served.add(position)
                     self._last = position
@@ -198,6 +198,14 @@ class ReplaySession:
                     return copy.deepcopy(step.fixture)
             self.miss = self._explain(kind, request, ready)
             raise self.miss
+
+    def _candidates(self, kind: str, request: dict[str, Any], ready: list[int]) -> Iterator[tuple[int, dict[str, Any]]]:
+        """Each recorded call that could answer the request, and the request to compare with it."""
+        same_kind = [position for position in ready if self._steps[position].kind == kind]
+        yield from ((position, request) for position in same_kind)
+        if self.redactor.rules.changing:
+            # Parallel calls can differ only in a changing value, so an exact match came first.
+            yield from ((position, self._with_recorded(self._steps[position], request)) for position in same_kind)
 
     def serve_tool(self, name: Any, arguments: Any) -> Any:
         """Match an incoming tool call against the next ready fixture, returning its result or raising its recorded error."""
@@ -219,10 +227,10 @@ class ReplaySession:
             # Another tool is a different call, not a changed one, unless nothing else fits.
             expected = [step for step in expected if step.fixture.get("name") == request.get("name")] or expected[:1]
         if expected:
-            changes = [
-                changed_fields(*self.redactor.shown({field: step.fixture.get(field) for field in request}, request))
-                for step in expected
-            ]
+            changes = []
+            for step in expected:
+                recorded = {field: step.fixture.get(field) for field in request}
+                changes.append(changed_fields(*self.redactor.shown(recorded, self._with_recorded(step, request))))
             closest = min(range(len(expected)), key=lambda index: len(changes[index]))
             step = expected[closest]
             details.update(step=self._name(self._steps.index(step)), fields=changes[closest])
@@ -235,6 +243,15 @@ class ReplaySession:
                 f"frozen-run miss: expected {self._title(waiting)}, but the agent made a {new}", details
             )
         return FrozenRunMiss(f"frozen-run miss: extra {new} after the last recorded one", details)
+
+    def _with_recorded(self, step: _Step, request: dict[str, Any]) -> dict[str, Any]:
+        """The request with the recorded ``changing_values``. A date in the name of a model is its version, so that stays."""
+        return {
+            field: value
+            if field == IDENTITY[step.kind][1]
+            else self.redactor.with_recorded(step.fixture.get(field), value)
+            for field, value in request.items()
+        }
 
     def _explain_not_json(self, kind: str, request: dict[str, Any], ready: list[int]) -> FrozenRunMiss:
         """Name the type and the place of the value, but never the value itself."""

@@ -236,6 +236,9 @@ def _format_pass(run: dict[str, Any], verdict: dict[str, Any] | None = None) -> 
     allowed = len(verdict.get("allowed") or [])
     drift_word = "drift" if allowed == 1 else "drifts"
     label = f"{allowed} allowed {drift_word}" if allowed else f"0 {drift_word}"
+    changing = verdict.get("changing_values")
+    if changing:
+        label += f", {changing} changing {'value' if changing == 1 else 'values'}"
     return f"PASS ({calls} {call_word}, {label})"
 
 
