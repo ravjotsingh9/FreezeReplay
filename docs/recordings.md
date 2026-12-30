@@ -70,6 +70,10 @@ If a tool raised an exception during recording, the frozen fixture stores its ex
 
 Built-in single-argument exceptions (such as `ValueError`) are re-raised with their original type so `except ValueError` works during replay. Custom exceptions, third-party library exceptions, and multi-argument built-ins (such as `UnicodeDecodeError`) are reconstructed as a `RuntimeError` subclass carrying the original class name, so catch `Exception` (or `RuntimeError`) when handling them. Note that `repr(exc)` and `exc.args` may differ from the live run, and exceptions from model calls are not recorded.
 
+## Model calls that failed
+
+A model call that raised an exception, such as a rate limit, is left out of the frozen run. An agent that tried again passes its check, because the check answers its first try. An agent that did something else after the failure fails its check, because replay cannot repeat the failure. Record it again without the failure.
+
 ## What is verified
 
 Frozen recordings are plain JSON files. They have no digest or signature, so an edit to one can go unnoticed.

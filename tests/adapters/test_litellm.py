@@ -296,23 +296,23 @@ def test_an_agent_that_drops_the_signature_fails(gemini: Gemini, tmp_path: Path)
     assert verdict["first_drift"]["kind"] == "frozen_run_miss"
 
 
-def test_an_unchanged_agent_passes_although_litellm_edits_its_tools(gemini: Gemini, tmp_path: Path) -> None:
-    """For Gemini, LiteLLM removes ``additionalProperties`` from the tools it is given, in place."""
+def test_an_unchanged_agent_passes_although_litellm_edits_its_tools(tmp_path: Path) -> None:
+    """LiteLLM 1.103 removes ``additionalProperties`` from the tools it is given for Gemini, in place."""
+
+    def completion(**kwargs: Any) -> Any:
+        del kwargs["tools"][0]["function"]["parameters"]["additionalProperties"]
+        kwargs["messages"][0]["content"] = "edited"
+        return litellm.ModelResponse(choices=[{"message": {"role": "assistant", "content": "Hello"}}])
 
     def agent(task: dict[str, Any]) -> str:
-        parameters = {
-            "type": "object",
-            "properties": {"city": {"type": "string"}},
-            "required": ["city"],
-            "additionalProperties": False,
-        }
-        tools = [{"type": "function", "function": {"name": "get_weather", "parameters": parameters}}]
+        parameters = {"type": "object", "properties": {}, "additionalProperties": False}
+        tools = [{"type": "function", "function": {"name": "get_time", "parameters": parameters}}]
+        messages = [{"role": "user", "content": "Hi"}]
+        client = freezereplay.litellm.wrap(SimpleNamespace(completion=completion))
         for _ in range(2):
-            answer = ask(task, tools=tools)
-        assert parameters["additionalProperties"] is False
-        return answer
+            response = client.completion(model=MODEL, messages=messages, tools=tools)
+        return response.choices[0].message.content
 
-    gemini.replies = [reply(TEXT), reply(TEXT)]
     assert_passes(record(tmp_path / "frozen.json", agent), agent)
 
 

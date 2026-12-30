@@ -84,6 +84,15 @@ def _plain_setting(value: Any) -> Any:
     return _to_plain(value)
 
 
+def _copied(value: Any) -> Any:
+    """Copy lists and dicts, but not the objects in them, such as a Pydantic class or a client."""
+    if type(value) is dict:
+        return {key: _copied(item) for key, item in value.items()}
+    if type(value) is list:
+        return [_copied(item) for item in value]
+    return value
+
+
 class _Call:
     """One model call: its span, and the session that answers it during a check."""
 
@@ -156,13 +165,22 @@ class _LiteLLMProxy:
         with self._call(args, kwargs) as call:
             if call.session is not None:
                 return call.replay()
-            return call.record(self._client.completion(*args, **kwargs))
+            return call.record(self._client.completion(*self._sent(args), **self._sent(kwargs)))
 
     async def acompletion(self, *args: Any, **kwargs: Any) -> Any:
         with self._call(args, kwargs) as call:
             if call.session is not None:
                 return call.replay()
-            return call.record(await self._client.acompletion(*args, **kwargs))
+            return call.record(await self._client.acompletion(*self._sent(args), **self._sent(kwargs)))
+
+    def _sent(self, arguments: Any) -> Any:
+        """Copy what is compared, because some versions of LiteLLM edit the tools they are given.
+
+        A check makes no live call, so there the agent would send the unedited tools, and fail.
+        """
+        if isinstance(arguments, tuple):
+            return tuple(_copied(value) for value in arguments)
+        return {name: value if name in self._skipped else _copied(value) for name, value in arguments.items()}
 
     @contextmanager
     def _call(self, args: tuple[Any, ...], kwargs: Mapping[str, Any]) -> Iterator[_Call]:
