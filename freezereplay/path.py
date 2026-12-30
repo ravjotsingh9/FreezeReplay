@@ -14,9 +14,15 @@ from freezereplay.tokens import LLM, TOOL, call_kind, walk_calls, walk_spans
 
 CALL_LISTS = {LLM: "llm_calls", TOOL: "tool_calls"}
 
+# The model's response without its messages, for an adapter that rebuilds the whole response.
+RESPONSE = "freezereplay.response"
 # Where each recorded value sits on its span.
 PAYLOADS = {
-    LLM: {"gen_ai.input.messages": "input_messages", "gen_ai.output.messages": "output_messages"},
+    LLM: {
+        "gen_ai.input.messages": "input_messages",
+        "gen_ai.output.messages": "output_messages",
+        RESPONSE: "response",
+    },
     TOOL: {"gen_ai.tool.call.arguments": "arguments", "gen_ai.tool.call.result": "result"},
 }
 USAGE = {
@@ -60,7 +66,12 @@ def path_roots(roots: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _path_node(node: dict[str, Any]) -> dict[str, Any] | None:
-    if call_kind(node):
+    kind = call_kind(node)
+    if kind == LLM and node.get("status") == "ERROR" and "gen_ai.output.messages" not in (node["attributes"] or {}):
+        # The model gave no answer, such as after a rate limit. Replay has nothing to return for it, and an
+        # agent that tried again gets the answer of the next call.
+        return None
+    if kind:
         return {**_path_attributes(node), "children": []}
     children = [child for child in map(_path_node, node.get("children") or []) if child]
     return {**_path_attributes(node), "children": children} if children else None

@@ -36,25 +36,53 @@ from freezereplay.record import decode_attribute, record_run, write_run
 from freezereplay.redact import Redactor
 from freezereplay.report import RECORD_AGAIN, changed_fields, describe_call, format_miss
 
+UNKNOWN_THREAD = (
+    "frozen-run miss: a call came from a thread without a context while more than one check or recording was "
+    "running. Start the thread with contextvars.copy_context().run, or run them one at a time"
+)
 SEND_JSON = "Turn the value into text, a number, a list, or an object before the call, also when recording."
 
+# The value in a context that nothing was bound in, such as a new thread. ``None`` means live on purpose.
+_UNBOUND: Any = object()
 _ACTIVE_SESSION: contextvars.ContextVar[ReplaySession | None] = contextvars.ContextVar(
-    "freezereplay_active_session", default=None
+    "freezereplay_active_session", default=_UNBOUND
 )
+# What is bound anywhere in the process, because a new thread does not get the context of its parent.
+_BOUND: list[ReplaySession | None] = []
+_BOUND_LOCK = threading.Lock()
 
 
 def active_session() -> ReplaySession | None:
-    """Return the active ``ReplaySession`` for the current context, or ``None`` when running live."""
-    return _ACTIVE_SESSION.get()
+    """Return the ``ReplaySession`` that answers a call made here, or ``None`` when running live.
+
+    A thread that was started without its parent's context gets the session of the running check. If that
+    could be more than one, the call is refused with ``FrozenRunMiss``, because it must not run live.
+    """
+    session = _ACTIVE_SESSION.get()
+    if session is not _UNBOUND:
+        return session
+    with _BOUND_LOCK:
+        bound = list(_BOUND)
+    if all(item is bound[0] for item in bound):
+        return bound[0] if bound else None
+    for item in bound:
+        if item is not None:
+            item.miss_from_unknown_thread()
+    raise FrozenRunMiss(UNKNOWN_THREAD)
 
 
 @contextmanager
 def use_session(session: ReplaySession | None) -> Iterator[None]:
     """Bind ``session`` as the active replay session for the current context."""
     token = _ACTIVE_SESSION.set(session)
+    with _BOUND_LOCK:
+        _BOUND.append(session)
     try:
         yield
     finally:
+        with _BOUND_LOCK:
+            # By identity, and entries for the same session are interchangeable.
+            del _BOUND[next(index for index, item in enumerate(_BOUND) if item is session)]
         _ACTIVE_SESSION.reset(token)
 
 
@@ -232,6 +260,11 @@ class ReplaySession:
         with self._lock:
             self.miss = self.miss or FrozenRunMiss(message, {"step": self._name(self._last)})
             raise self.miss
+
+    def miss_from_unknown_thread(self) -> None:
+        """Fail this check for a call that may belong to it. The thread itself could hide the error."""
+        with self._lock:
+            self.miss = self.miss or FrozenRunMiss(UNKNOWN_THREAD)
 
     def assert_consumed(self) -> None:
         """Raise the miss that already happened, or one for the recorded calls never made."""

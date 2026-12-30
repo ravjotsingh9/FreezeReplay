@@ -1,6 +1,6 @@
 # HolmesGPT example
 
-This example records and replays [HolmesGPT](https://github.com/HolmesGPT/holmesgpt), an open-source SRE agent, without changing its source. It shows how to connect an agent that has its own model client and tool runner.
+This example records and replays [HolmesGPT](https://github.com/HolmesGPT/holmesgpt), an open-source SRE agent, without changing its source. It shows how to connect an agent that calls models through LiteLLM and has its own tool runner.
 
 The agent investigates a simulated incident: the `checkout-api` pods in `prod` are in `CrashLoopBackOff` because they run out of memory. The tools return fixed data, so you need no Kubernetes cluster. The recording has two Gemini calls and three tool calls. Replaying it needs no API key.
 
@@ -22,6 +22,8 @@ freezereplay check --agent-config examples/holmesgpt/freezereplay.agent.yaml
 ```
 
 The output is `PASS (5 calls, 0 drifts)`.
+
+CI runs this replay for every pull request.
 
 ## Record, freeze, and check
 
@@ -50,7 +52,7 @@ Then undo that and change a tool's name or description in `sre_tools.py`. Tool d
 ## How the adapter works
 
 - `adapter.py` has two subclasses of HolmesGPT classes:
-  - `FreezeReplayLLM` records a `chat <model>` span for each model call. During a check, it returns the recorded message as a LiteLLM `ModelResponse`, including provider fields such as Gemini's `provider_specific_fields`.
+  - `FreezeReplayLLM` passes the `litellm` module through `freezereplay.litellm.wrap`, which records each model call and answers it during a check. HolmesGPT lets a tracer replace the module, so the adapter gives it a tracer that does only this.
   - `FreezeReplayToolCallingLLM` records an `execute_tool <name>` span for each tool call. During a check, it returns the recorded `StructuredToolResult`.
 - `sre_tools.py` has the simulated tools: `get_pod_status`, `get_pod_logs`, and `get_recent_deployments`.
 - `holmes_agent.py` is the entry point for the live run and for `freezereplay check`.

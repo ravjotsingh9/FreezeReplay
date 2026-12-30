@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextvars
-import copy
 import json
 import os
 import threading
@@ -25,17 +24,16 @@ from holmes.core import tool_calling_llm as _holmes_tool_calling_llm
 from holmes.core.llm import DefaultLLM
 from holmes.core.tool_calling_llm import LLMResult, ToolCallingLLM
 from holmes.core.tools import StructuredToolResult
-from litellm.types.utils import Choices, Message, ModelResponse, Usage
 from opentelemetry import context as otel_context
 from opentelemetry import trace
 from opentelemetry.trace import SpanKind
 
+import freezereplay
 from freezereplay import attr_value
 from freezereplay.replay import ReplaySession, active_session, use_session
 
 _TRACER_NAME = "freezereplay.holmesgpt"
 _PLACEHOLDER_KEY = "replay-placeholder"
-_INTERNAL_MESSAGE_FIELDS = frozenset({"token_count"})
 _CONCURRENT_PATCH_LOCK = threading.RLock()
 _RATE_LIMITER_LOCK = threading.Lock()
 _RATE_LIMITERS: dict[tuple[str, int], SlidingWindowRateLimiter] = {}
@@ -146,68 +144,18 @@ def _to_plain(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str))
 
 
-def _sanitize_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    cleaned: list[dict[str, Any]] = []
-    for msg in messages:
-        plain = _to_plain(msg)
-        if isinstance(plain, dict):
-            cleaned.append({k: v for k, v in plain.items() if k not in _INTERNAL_MESSAGE_FIELDS})
-        else:
-            cleaned.append(plain)
-    return cleaned
+class _WrapLiteLLM:
+    """A HolmesGPT tracer whose only job is to pass the ``litellm`` module through FreezeReplay."""
 
+    def __init__(self, provider: str) -> None:
+        self._provider = provider
 
-def _dump_response_message(response: Any) -> dict[str, Any]:
-    msg = response.choices[0].message
-    if hasattr(msg, "model_dump"):
-        dumped = msg.model_dump(exclude_defaults=True, exclude_unset=True, exclude_none=True)
-    else:
-        dumped = _to_plain(msg)
-    dumped = _to_plain(dumped)
-    dumped.setdefault("role", "assistant")
-    return dumped
-
-
-def _extract_usage(response: Any) -> dict[str, int | None]:
-    usage = getattr(response, "usage", None)
-    if usage is None:
-        return {}
-    return {
-        "input_tokens": getattr(usage, "prompt_tokens", None),
-        "output_tokens": getattr(usage, "completion_tokens", None),
-    }
-
-
-def _set_usage_attrs(span: Any, usage: dict[str, Any]) -> None:
-    if usage.get("input_tokens") is not None:
-        span.set_attribute("gen_ai.usage.input_tokens", usage["input_tokens"])
-    if usage.get("output_tokens") is not None:
-        span.set_attribute("gen_ai.usage.output_tokens", usage["output_tokens"])
-
-
-def _build_model_response(model: str, output_message: dict[str, Any], usage: dict[str, Any]) -> ModelResponse:
-    msg_dict = copy.deepcopy(output_message)
-    msg_dict.setdefault("role", "assistant")
-    message = Message(**msg_dict)
-    finish_reason = "tool_calls" if getattr(message, "tool_calls", None) else "stop"
-
-    in_tokens = usage.get("input_tokens")
-    out_tokens = usage.get("output_tokens")
-    usage_obj: Usage | None = None
-    if in_tokens is not None or out_tokens is not None:
-        total = in_tokens + out_tokens if isinstance(in_tokens, int) and isinstance(out_tokens, int) else None
-        usage_obj = Usage(prompt_tokens=in_tokens, completion_tokens=out_tokens, total_tokens=total)
-
-    return ModelResponse(
-        id="chatcmpl-freezereplay",
-        model=model,
-        choices=[Choices(index=0, message=message, finish_reason=finish_reason)],
-        usage=usage_obj,
-    )
+    def wrap_llm(self, llm_module: Any) -> Any:
+        return freezereplay.litellm.wrap(llm_module, provider=self._provider)
 
 
 class FreezeReplayLLM(DefaultLLM):
-    """HolmesGPT ``DefaultLLM`` wrapper that records and replays LLM completions."""
+    """HolmesGPT ``DefaultLLM`` whose LiteLLM calls are recorded and replayed."""
 
     def __init__(
         self,
@@ -225,64 +173,18 @@ class FreezeReplayLLM(DefaultLLM):
             else None
         )
         resolved_key = api_key if api_key is not None else _default_api_key(provider, model)
-        super().__init__(model=model, api_key=resolved_key, **kwargs)
+        super().__init__(model=model, api_key=resolved_key, tracer=_WrapLiteLLM(provider), **kwargs)
 
-    def completion(
-        self,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]] | None = None,
-        tool_choice: str | dict[str, Any] | None = None,
-        response_format: dict[str, Any] | type[Any] | None = None,
-        temperature: float | None = None,
-        drop_params: bool | None = None,
-        stream: bool | None = None,
-    ) -> Any:
-        clean_messages = _sanitize_messages(messages)
-        tracer = trace.get_tracer(_TRACER_NAME)
-        with tracer.start_as_current_span(f"chat {self.model}", kind=SpanKind.CLIENT) as span:
-            span.set_attribute("gen_ai.operation.name", "chat")
-            span.set_attribute("gen_ai.provider.name", self._fr_provider)
-            span.set_attribute("gen_ai.request.model", self.model)
-            span.set_attribute("gen_ai.input.messages", attr_value(clean_messages))
-            if tools:
-                span.set_attribute("gen_ai.tool.definitions", attr_value(_to_plain(tools)))
-            if temperature is not None and isinstance(temperature, (bool, int, float, str)):
-                span.set_attribute("gen_ai.request.temperature", temperature)
-
-            session = active_session()
-            if session is not None:
-                fixture = session.serve("llm", {"model": self.model, "input_messages": clean_messages})
-                output_messages = fixture.get("output_messages") or []
-                if not output_messages or not isinstance(output_messages, list):
-                    session.fail("frozen-run miss: the recorded model call has no valid output_messages")
-                usage = fixture.get("usage") or {}
-                span.set_attribute("gen_ai.output.messages", attr_value(output_messages))
-                _set_usage_attrs(span, usage)
-                return _build_model_response(self.model, output_messages[0], usage)
-
+    def completion(self, *args: Any, **kwargs: Any) -> Any:
+        if active_session() is None:
             if self.api_key == _PLACEHOLDER_KEY:
                 raise RuntimeError(
                     f"No API key found for provider {self._fr_provider!r} (model {self.model!r}). "
                     "Export GEMINI_API_KEY (or pass api_key=...) before recording a live run."
                 )
-
             if self._fr_rate_limiter is not None:
                 self._fr_rate_limiter.acquire()
-
-            response = super().completion(
-                messages=messages,
-                tools=copy.deepcopy(tools) if tools is not None else None,
-                tool_choice=tool_choice,
-                response_format=response_format,
-                temperature=temperature,
-                drop_params=drop_params,
-                stream=stream,
-            )
-            output_messages = [_dump_response_message(response)]
-            usage = _extract_usage(response)
-            span.set_attribute("gen_ai.output.messages", attr_value(output_messages))
-            _set_usage_attrs(span, usage)
-            return response
+        return super().completion(*args, **kwargs)
 
 
 class FreezeReplayToolCallingLLM(ToolCallingLLM):

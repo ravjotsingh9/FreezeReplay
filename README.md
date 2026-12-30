@@ -6,6 +6,13 @@ FreezeReplay is a regression gate for AI agents in CI. It records a live agent r
 
 An execution path covers the model and tool calls, their order (allowing unordered execution within parallel groups), their prompts, parameters, arguments, and results, and the final answer.
 
+It works best with **Gemini, through [LiteLLM](https://github.com/BerriAI/litellm)**:
+
+- **What you ask is compared in full.** A check fails when a prompt, a tool, or any model setting changes, including Gemini's own, such as `safety_settings`.
+- **Responses are replayed in full.** A replayed response has the recorded finish reason, token details, and thought signatures. A check fails if your agent loses a signature that Gemini needs for its next tool call.
+- **Checks need no API key**, so they also run on pull requests from forks.
+
+The same wrapper accepts the other LiteLLM providers, but only Gemini is tested. There are also wrappers for the [OpenAI and Anthropic clients](#openai-anthropic-and-other-clients).
 
 ## Try it
 
@@ -34,21 +41,38 @@ FAIL: frozen-run miss: model call mock-refund does not match the recording
   next: If this change is intended, record the agent again. If not, undo it.
 ```
 
-## Use it with your agent
+To replay a recording that was made with live Gemini, see the [HolmesGPT example](examples/holmesgpt/README.md). It checks an open-source SRE agent, and CI runs it for every pull request.
+
+## Use it with Gemini
 
 FreezeReplay is not on PyPI yet, and no release is tagged. Install it from Git. To pin a version, add `@` and a commit SHA to the URL:
 
 ```bash
-pip install "git+https://github.com/ravjotsingh9/FreezeReplay.git"
+pip install litellm "git+https://github.com/ravjotsingh9/FreezeReplay.git"
 ```
 
-Wrap your LLM client (`freezereplay.openai.wrap` or `freezereplay.anthropic.wrap`), decorate your tools with `@freezereplay.tool`, and check against a frozen recording:
+Wrap LiteLLM with `freezereplay.litellm.wrap` and decorate your tools with `@freezereplay.tool`. Save this as `agent.py`:
 
 ```python
-import freezereplay
-from openai import OpenAI
+import json
 
-client = freezereplay.openai.wrap(OpenAI())
+import litellm
+
+import freezereplay
+
+TASK = {"id": "weather-paris", "prompt": "What is the weather in Paris?"}
+MODEL = "gemini/gemini-3.5-flash-lite"
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Get the weather in a city.",
+            "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
+        },
+    }
+]
+llm = freezereplay.litellm.wrap(litellm)
 
 
 @freezereplay.tool
@@ -57,30 +81,69 @@ def get_weather(city: str) -> dict:
 
 
 def run_agent(task):
-    resp = client.chat.completions.create(model="gpt-4o-mini", messages=[{"role": "user", "content": task["prompt"]}])
-    return resp.choices[0].message.content
+    messages = [{"role": "user", "content": task["prompt"]}]
+    while True:
+        message = llm.completion(model=MODEL, messages=messages, tools=TOOLS).choices[0].message
+        if not message.tool_calls:
+            return message.content
+        messages.append(message)  # Send it back unchanged. It holds Gemini's thought signature.
+        for call in message.tool_calls:
+            result = get_weather(**json.loads(call.function.arguments))
+            messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)})
 
 
-verdict = freezereplay.check("frozen/weather-paris.json", agent=run_agent)
-assert verdict["verdict"] == "pass"
+if __name__ == "__main__":
+    with freezereplay.record_run() as exporter:
+        answer = run_agent(TASK)
+    freezereplay.write_run(exporter.spans, TASK, answer, "runs/live.json")
 ```
 
-1. **Record** one live run with `freezereplay.record_run()` and `freezereplay.write_run(...)`.
-2. **Freeze** it with `freezereplay freeze`. Review the file, then commit it.
-3. **Check** each pull request with `freezereplay check`.
+Save this next to it as `freezereplay.agent.yaml`:
 
-To record and freeze in one step, call `freezereplay.check(..., update=True)`.
+```yaml
+schema_version: freezereplay.agent.v1
+task_id: weather-paris
+entry_point: agent.py
+callable: run_agent
+frozen: frozen/weather-paris.json
+```
 
+Record one live run and freeze it. Only this step needs a key:
 
-The [guide](docs/guide.md) has full OpenAI and custom OpenTelemetry examples, and notes on Anthropic and async agents.
+```bash
+export GEMINI_API_KEY="your-gemini-api-key"
+python agent.py
+freezereplay freeze
+```
+
+Review `frozen/weather-paris.json`, then commit it. Keep `runs/` out of Git. Now check your agent, also in [CI](docs/guide.md#4-run-it-in-ci):
+
+```bash
+freezereplay check
+```
+
+If you change the agent on purpose, record it again with `freezereplay check --update`.
+
+## OpenAI, Anthropic, and other clients
+
+| Your agent calls | Use |
+| --- | --- |
+| Gemini, or another provider, through LiteLLM | `freezereplay.litellm.wrap(litellm)` |
+| The OpenAI client, or one that is compatible with it | `freezereplay.openai.wrap(OpenAI())` |
+| The Anthropic client | `freezereplay.anthropic.wrap(Anthropic())` |
+| Something else, such as Google's own `google-genai` SDK | Your own spans, with [custom instrumentation](docs/guide.md#advanced--custom-instrumentation) |
+
+The [guide](docs/guide.md) has a full OpenAI example, and notes on Anthropic, async agents, and pytest.
 
 ## Limits
 
 - It does not judge whether an answer is good or correct.
 - It does not predict how a live model will respond to a changed prompt.
-- It does not run or test your tools during a check. Tool results come from the recording.
-- It does not block network access. It replays only `chat.completions.create` on a client from `freezereplay.openai.wrap`, `messages.create` on a client from `freezereplay.anthropic.wrap`, `@freezereplay.tool` functions, and calls served through `active_session()`. Other methods of a wrapped client, such as `responses.create`, go to the live API.
+- It does not run or test your tools during a check. Tool results come from the recording. A call that a background thread makes after the check has ended runs live.
+- It does not block network access. It replays only `chat.completions.create` on a client from `freezereplay.openai.wrap`, `messages.create` on a client from `freezereplay.anthropic.wrap`, `completion` and `acompletion` on `freezereplay.litellm.wrap(litellm)`, `@freezereplay.tool` functions, and calls served through `active_session()`. Other methods of a wrapped client, such as `responses.create`, go to the live API.
 - It does not support streaming responses (`stream=True`) in the wrapped clients.
+- The OpenAI and Anthropic wrappers record less than the LiteLLM one. They compare only some settings, such as the temperature, so a check does not notice a change to others, such as `tool_choice`. They also do not record the finish reason.
+- A model call that failed, such as after a rate limit, is not replayed, so a check does not test how your agent handles it ([#5](https://github.com/ravjotsingh9/FreezeReplay/issues/5)).
 - A passing check shows only that the agent repeats one recorded run. It says nothing about other inputs.
 - Redaction cannot find every secret or all personal data. Review each frozen recording before you commit it.
 

@@ -4,7 +4,7 @@ New to FreezeReplay terms? See the [glossary](glossary.md) for definitions of sp
 
 ## 1. Connect your agent
 
-Wrap your model client with `freezereplay.openai.wrap(...)` (or `freezereplay.anthropic.wrap(...)`) and decorate local tool functions with `@freezereplay.tool` (and optionally your entry point with `@freezereplay.agent`). During a live run, wrapped clients and tools return real responses and record OpenTelemetry GenAI spans. During `freezereplay check` (or `freezereplay.check(...)`), the same code gets its responses from the frozen recording.
+Wrap your model client with `freezereplay.openai.wrap(...)` (or `freezereplay.anthropic.wrap(...)`, or `freezereplay.litellm.wrap(...)` for Gemini and other providers) and decorate local tool functions with `@freezereplay.tool` (and optionally your entry point with `@freezereplay.agent`). During a live run, wrapped clients and tools return real responses and record OpenTelemetry GenAI spans. During `freezereplay check` (or `freezereplay.check(...)`), the same code gets its responses from the frozen recording.
 
 Save this as `agent.py`:
 
@@ -57,12 +57,15 @@ if __name__ == "__main__":
 ```
 
 - **Message history:** Build the assistant message from `role`, `content`, and `tool_calls`, as above. Do not append the OpenAI SDK's message object itself: it can hold other fields, such as `annotations`, which a replayed message does not have, so the next check would fail. The same applies to Anthropic `tool_use` blocks: send back only `type`, `id`, `name`, and `input`.
-- **What is wrapped:** Only `chat.completions.create` (OpenAI) and `messages.create` (Anthropic) are recorded and replayed. Other methods, such as `responses.create`, go to the live API, also during a check. Streaming (`stream=True`) is not supported.
+- **What is wrapped:** Only `chat.completions.create` (OpenAI), `messages.create` (Anthropic), and `completion` and `acompletion` (LiteLLM) are recorded and replayed. Other methods, such as `responses.create`, go to the live API, also during a check. Streaming (`stream=True`) is not supported.
 - **Anthropic:** Replace the client wrapper with `client = freezereplay.anthropic.wrap(Anthropic())` and call `client.messages.create(model=..., max_tokens=..., system=..., messages=..., tools=...)`. During replay, `create` returns an object that stands in for the SDK's `Message`, with `.content` blocks (`text`, `tool_use`), `.stop_reason`, `.usage`, and `.model_dump(exclude_none=True)`.
+- **Gemini and other providers through LiteLLM:** Use `llm = freezereplay.litellm.wrap(litellm)` and call `llm.completion(model="gemini/gemini-3.5-flash-lite", messages=..., tools=...)`, or `await llm.acompletion(...)`. During replay, both return a LiteLLM `ModelResponse` with the recorded finish reason, token details, and Gemini thought signatures. Send the model's message back unchanged, because Gemini can refuse a tool result without the signature. A check compares every setting that you pass, but not how the request is sent: credentials, URLs, headers, timeouts, retries, and `metadata` are neither compared nor recorded. Calls that go to `litellm.completion` directly are not recorded, and run live during a check.
 - **Async agents:** `AsyncOpenAI`, `AsyncAnthropic`, and `async def` tools work without extra setup. Write `async def run_agent(task):` and `await` the calls as usual. Parallel calls with `asyncio.gather(...)` also work.
+- **Tool values:** `@freezereplay.tool` never changes what a tool takes or returns in a live run. To record a call, its arguments and result must be text, numbers, lists, objects with text keys, or models and dataclasses made of them. A call with another value, such as a `datetime`, still works, but `freeze` and `--update` refuse the recording and name the tool.
+- **Worker threads:** Calls in a `ThreadPoolExecutor` or `threading.Thread` get their responses from the recording too. Wait for your threads before the agent returns: a call that starts after the check has ended runs live.
 - **Custom tool names:** Use `@freezereplay.tool(name="lookup_weather")` to override the recorded tool name.
 - **Updating recordings:** `freezereplay.check("frozen/weather-paris.json", agent=run_agent, update=True)` (or `freezereplay check --update`) always runs live even if called inside an existing replay context.
-- **No SDK dependency:** `freezereplay.openai` and `freezereplay.anthropic` do not import the `openai` or `anthropic` packages.
+- **No SDK dependency:** `freezereplay.openai` and `freezereplay.anthropic` do not import the `openai` or `anthropic` packages. `freezereplay.litellm` imports `litellm` only when you call `wrap`.
 - **File names:** Do not put a file named after a standard-library or installed module, such as `calendar.py` or `requests.py`, next to the entry point. `freezereplay` puts that folder first on `sys.path`, so your file would be imported instead.
 
 If your process already has an OpenTelemetry `TracerProvider`, `setup_tracing` attaches to it and ignores the name you pass. The run then holds every span that starts on that provider and that its sampler keeps. Do not shut down a provider that your process still needs.
@@ -161,9 +164,9 @@ Rules for manual instrumentation:
 - Pass only JSON-serializable values (`str`, `int`, `float`, `bool`, `None`, `list`, and `dict`; `NaN`/`Infinity` are rejected).
 - Always pass your agent's own configured model name as `model` in `session.serve(...)` and `gen_ai.request.model` so model changes are detected during replay.
 - `run_agent` may be sync or `async def`; `session.serve(...)` and `session.serve_tool(...)` are synchronous, also inside `async def` functions, so call them without `await`.
-- If your agent runs calls in worker threads, pass the context to each thread, for example with `contextvars.copy_context().run`. Otherwise `active_session()` returns `None` there, and the call goes to the live model or tool.
+- `active_session()` also works in a worker thread that has no context of its own: it returns the session of the running check. If more than one check or recording is running, it raises `FrozenRunMiss` instead, because the call could belong to any of them. To avoid that, start the thread with `contextvars.copy_context().run`. This also keeps the thread's spans below the agent's span.
 
-The [HolmesGPT example](../examples/holmesgpt/README.md) uses these rules to connect an existing agent that has its own model client and tool runner.
+The [HolmesGPT example](../examples/holmesgpt/README.md) uses these rules to connect the tool runner of an existing agent, and the LiteLLM adapter for its model calls.
 
 ## 2. Add the agent config
 
@@ -379,8 +382,9 @@ Put a `redact_patterns` pattern in single quotes if it holds `: ` or ` #`, or st
 
 | Module | Names |
 | --- | --- |
-| `freezereplay` | `agent`, `anthropic`, `attr_value`, `check`, `openai`, `record_run`, `setup_tracing`, `tool`, `write_run`, `SCHEMA_VERSION`, `__version__` |
+| `freezereplay` | `agent`, `anthropic`, `attr_value`, `check`, `litellm`, `openai`, `record_run`, `setup_tracing`, `tool`, `write_run`, `SCHEMA_VERSION`, `__version__` |
 | `freezereplay.adapters.anthropic` | `wrap` (also re-exported as `freezereplay.anthropic`) |
+| `freezereplay.adapters.litellm` | `wrap` (also re-exported as `freezereplay.litellm`) |
 | `freezereplay.adapters.openai` | `wrap` (also re-exported as `freezereplay.openai`) |
 | `freezereplay.adapters.tools` | `agent`, `tool` (also re-exported as `freezereplay.agent`, `freezereplay.tool`) |
 | `freezereplay.check` | `check` |
