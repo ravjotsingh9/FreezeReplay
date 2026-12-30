@@ -4,9 +4,7 @@ This example records and replays [HolmesGPT](https://github.com/HolmesGPT/holmes
 
 HolmesGPT investigates a real incident in a small Kubernetes cluster: a new version of `checkout-api` in `prod` is in `CrashLoopBackOff`, because it loads too much into memory. The agent uses HolmesGPT's own `kubernetes/core` and `kubernetes/logs` tools, which only read. The prompt names neither the tools nor the cause.
 
-Replaying the recording needs no API key, no cluster, and no `kubectl`.
-
-> **The current recording:** the tool results come from a real cluster. The model's answers come from a local stand-in for Gemini, and will be replaced by the first recording made with the [manual job](#record-on-github).
+The recording was made with live Gemini by the [manual job](#record-on-github). It has eight model calls and seven tool calls. Replaying it needs no API key, no cluster, and no `kubectl`.
 
 ## Setup
 
@@ -25,7 +23,7 @@ pip install -e . -r examples/holmesgpt/requirements.txt
 freezereplay check --agent-config examples/holmesgpt/freezereplay.agent.yaml
 ```
 
-The output starts with `PASS`. CI runs this replay for every pull request.
+The output is `PASS (15 calls, 0 drifts)`. CI runs this replay for every pull request.
 
 ## Record on GitHub
 
