@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from conftest import EXAMPLE, Run
 
-ANSWER = "The new version ran out of memory and was OOMKilled."
+ANSWER = "The new version of checkout-api ran out of memory and was OOMKilled."
 PRIVATE_KEY = b"-----BEGIN KEY-----\nmade up for this test\n-----END KEY-----\n"
 Check = Callable[..., Any]
 
@@ -30,10 +30,15 @@ def tool(name: str = "kubernetes_jq_query", status: str = "success", data: Any =
 
 @pytest.fixture
 def check(run: Run, tmp_path: Path) -> Check:
-    def check_run(*calls: dict[str, Any], answer: str = ANSWER, kubeconfig: Path | None = None):
+    def check_run(
+        *calls: dict[str, Any],
+        answer: str = ANSWER,
+        kubeconfig: Path | None = None,
+        task: str = "k8s-checkout-oom",
+    ):
         root = {"name": "invoke_agent", "status": "UNSET", "attributes": {}, "children": list(calls)}
         path = tmp_path / "live.json"
-        path.write_text(json.dumps({"final_answer": answer, "trace": {"roots": [root]}}))
+        path.write_text(json.dumps({"task": {"id": task}, "final_answer": answer, "trace": {"roots": [root]}}))
         options = ["--kubeconfig", kubeconfig] if kubeconfig else []
         return run(EXAMPLE / "check_recording.py", path, *options)
 
@@ -72,11 +77,34 @@ def test_a_failed_last_model_call_is_refused(check: Check) -> None:
     assert "last model call failed" in result.stderr
 
 
-@pytest.mark.parametrize("answer", ["", "The image could not be pulled.", "There is enough memory."])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "",
+        "The image of checkout-api could not be pulled.",
+        "checkout-api has enough memory.",
+        "The search pods set no memory limit.",
+    ],
+)
 def test_an_answer_without_the_memory_problem_is_refused(check: Check, answer: str) -> None:
     result = check(span("chat"), tool(), span("chat"), answer=answer)
     assert result.returncode == 1
     assert "does not name the memory problem" in result.stderr
+
+
+def test_the_answer_is_checked_for_the_case_of_the_run(check: Check) -> None:
+    calls = (span("chat"), tool(), span("chat"))
+    quota = "The ResourceQuota rejects the search pods, which do not declare memory."
+    assert check(*calls, answer=quota, task="sregym-memory-quota").returncode == 0
+    result = check(*calls, task="sregym-memory-quota")
+    assert result.returncode == 1
+    assert "does not name" in result.stderr
+
+
+def test_a_run_of_no_known_case_is_refused(check: Check) -> None:
+    result = check(span("chat"), tool(), span("chat"), task="another-task")
+    assert result.returncode == 1
+    assert "no known case" in result.stderr
 
 
 @pytest.mark.parametrize("decoded", [False, True], ids=["as-stored", "decoded"])
@@ -110,7 +138,11 @@ def test_a_service_account_token_is_refused(check: Check) -> None:
 
 @pytest.mark.parametrize(
     "answer",
-    ["It hit an OutOfMemory error.", "It needs more memory than its 64Mi limit.", "It exceeds the memory limit."],
+    [
+        "checkout-api hit an OutOfMemory error.",
+        "checkout-api needs more memory than its 64Mi limit.",
+        "checkout-api exceeds the memory limit.",
+    ],
 )
 def test_other_words_for_the_memory_problem_pass(check: Check, answer: str) -> None:
     assert check(span("chat"), tool(), span("chat"), answer=answer).returncode == 0

@@ -18,18 +18,28 @@ PODS = '.items[] | "\\(.metadata.name) \\(.status.containerStatuses[0].lastState
 EVENTS = ".items[] | {reason, message, object: .involvedObject.name}"
 
 
-def _query(kind: str, jq_expr: str) -> dict[str, Any]:
-    return {"functionCall": {"name": "kubernetes_jq_query", "args": _args(kind=kind, jq_expr=jq_expr)}}
+def _query(kind: str, jq_expr: str, **args: str) -> dict[str, Any]:
+    return {"functionCall": {"name": "kubernetes_jq_query", "args": _args(kind=kind, jq_expr=jq_expr, **args)}}
 
 
 def _args(**args: str) -> dict[str, str]:
     return {"namespace": "prod", **args}
 
 
+def _answer_for_sregym(seen: str) -> list[dict[str, Any]]:
+    if seen == "[]":
+        return [_query("events", EVENTS, namespace="hotel-reservation")]
+    quota = re.search(r"failed quota: [\w-]+: must specify memory", seen)
+    found = quota[0] if quota else "nothing"
+    return [{"text": f"Stand-in answer, not written by a model. An event of the search pods says: {found}."}]
+
+
 def answer(request: dict[str, Any]) -> list[dict[str, Any]]:
     """The parts of the next model message."""
     # LiteLLM writes this field in snake case, which the Gemini API also takes.
     seen = json.dumps([part for turn in request["contents"] for part in turn["parts"] if "function_response" in part])
+    if "hotel-reservation" in json.dumps(request["contents"][0]):
+        return _answer_for_sregym(seen)
     if seen == "[]":
         return [_query("pods", PODS), _query("events", EVENTS)]
     killed = re.search(r"(checkout-api-[a-z0-9-]+) OOMKilled", seen)

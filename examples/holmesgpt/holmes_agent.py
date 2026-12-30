@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
 
@@ -11,6 +12,7 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 os.environ.setdefault("TOOL_MEMORY_LIMIT_MB", "16384")
 
 from adapter import FreezeReplayLLM, FreezeReplayToolCallingLLM, take_api_keys
+from cases import CASES, CASES_BY_TASK
 from holmes.core.tools import Toolset, ToolsetStatusEnum
 from holmes.core.tools_utils.tool_executor import ToolExecutor
 from holmes.plugins.toolsets import THIS_DIR as HOLMESGPT_TOOLSETS
@@ -21,13 +23,6 @@ from incident import KUBECONFIG
 import freezereplay
 from freezereplay.replay import active_session
 
-TASK = {
-    "id": "k8s-checkout-oom",
-    "prompt": (
-        "Alert: checkout-api pods in prod are in CrashLoopBackOff. "
-        "Investigate the root cause using your tools and recommend a remediation."
-    ),
-}
 MODEL = os.environ.get("HOLMES_MODEL", "gemini/gemini-3.5-flash-lite")
 PROVIDER = os.environ.get("HOLMES_PROVIDER", "google")
 _raw_max_rpm = int(os.environ.get("HOLMES_MAX_RPM", "10"))
@@ -93,20 +88,26 @@ def build_agent() -> FreezeReplayToolCallingLLM:
 
 @freezereplay.agent("holmesgpt")
 def run_agent(task: dict) -> str:
+    # Not the prompt in the recording, so that a check notices a changed prompt.
+    prompt = CASES_BY_TASK[task["id"]].prompt
     ai = build_agent()
     result = ai.call(
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": task["prompt"]},
+            {"role": "user", "content": prompt},
         ]
     )
     return result.result or ""
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Investigate an incident, and record the run.")
+    parser.add_argument("case", nargs="?", choices=CASES, default="checkout-oom", help="the incident in the cluster")
+    case = CASES[parser.parse_args().case]
+    task = {"id": case.task_id, "prompt": case.prompt}
     with freezereplay.record_run() as exporter:
-        answer = run_agent(TASK)
-    out_path = freezereplay.write_run(exporter.spans, TASK, answer, LIVE_RUN_OUT)
+        answer = run_agent(task)
+    out_path = freezereplay.write_run(exporter.spans, task, answer, LIVE_RUN_OUT)
     print("wrote:", out_path)
     print("\n--- Final RCA ---\n")
     print(answer)

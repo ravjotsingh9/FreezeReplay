@@ -19,13 +19,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from cases import CASES_BY_TASK
 
 QUERY_TOOLS = {"kubernetes_jq_query", "kubernetes_tabular_query", "kubernetes_count"}
-# Finds the usual words for the problem, not their meaning. The person who reviews the recording reads the answer.
-MEMORY_PROBLEM = re.compile(
-    r"\bOOM|out[ -]?of[ -]?memory|memory limit|(more|insufficient|exceed\w*|exhaust\w*)\b[^.]{0,40}\bmemory",
-    re.IGNORECASE,
-)
 CREDENTIAL_FIELDS = ("client-certificate-data", "client-key-data", "token", "password")
 TOKEN = re.compile(r"eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}|PRIVATE KEY-----")
 
@@ -60,8 +56,11 @@ def _run_problems(run: dict[str, Any]) -> Iterator[str]:
     model_calls = list(_spans(roots, "chat"))
     if not model_calls or model_calls[-1]["status"] == "ERROR":
         yield "its last model call failed"
-    if not MEMORY_PROBLEM.search(run["final_answer"] or ""):
-        yield "its answer does not name the memory problem"
+    case = CASES_BY_TASK.get(run["task"]["id"])
+    if case is None:
+        yield "it belongs to no known case"
+    elif not case.accepts(run["final_answer"] or ""):
+        yield f"its answer does not name {case.cause}"
 
 
 def _credentials(kubeconfig: Path) -> Iterator[tuple[str, str]]:

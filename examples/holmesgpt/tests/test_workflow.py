@@ -14,6 +14,7 @@ import yaml
 from conftest import EXAMPLE
 
 WORKFLOW = EXAMPLE.parents[1] / ".github" / "workflows" / "record-holmesgpt.yml"
+PREPARE_SREGYM = EXAMPLE.parents[1] / ".github" / "scripts" / "prepare-sregym.sh"
 OWNER_ONLY = (
     "github.actor == github.repository_owner",
     "github.triggering_actor == github.repository_owner",
@@ -34,7 +35,27 @@ def index(steps: list[dict[str, Any]], text: str) -> int:
 
 
 def test_it_starts_only_by_hand(workflow) -> None:
-    assert workflow["on"] in ("workflow_dispatch", {"workflow_dispatch": ""})
+    assert list(workflow["on"]) == ["workflow_dispatch"]
+
+
+def test_it_offers_only_the_known_cases(workflow) -> None:
+    from cases import CASES
+
+    assert list(workflow["on"]["workflow_dispatch"]["inputs"]) == ["case"]
+    choice = workflow["on"]["workflow_dispatch"]["inputs"]["case"]
+    assert choice["type"] == "choice"
+    assert choice["options"] == list(CASES)
+    assert choice["default"] == "checkout-oom"
+
+
+def test_the_choice_reaches_the_shell_only_as_a_variable(workflow) -> None:
+    # Text that GitHub puts into a script can run as code.
+    assert workflow["jobs"]["record"]["env"] == {"CASE": "${{ inputs.case }}"}
+    scripts = [step["run"] for job in workflow["jobs"].values() for step in job["steps"] if "run" in step]
+    assert [script for script in scripts if "${{" in script] == []
+    using = [line for script in scripts for line in script.splitlines() if "CASE" in line]
+    assert len(using) == 2
+    assert [line for line in using if '"$CASE"' not in line] == []
 
 
 def test_it_runs_only_for_the_owner_on_main(workflow) -> None:
@@ -96,7 +117,10 @@ def test_every_action_is_pinned(workflow) -> None:
 
 def test_the_job_installs_no_new_package_versions(workflow) -> None:
     steps = workflow["jobs"]["record"]["steps"]
-    assert "--uploaded-prior-to 20" in steps[index(steps, "pip install")]["run"]
+    scripts = [step.get("run", "") for step in steps] + [PREPARE_SREGYM.read_text()]
+    installs = [line for script in scripts for line in script.splitlines() if "pip install" in line]
+    assert len(installs) == 2
+    assert [line for line in installs if "--uploaded-prior-to 20" not in line] == []
 
 
 @pytest.mark.parametrize(
@@ -115,18 +139,19 @@ def test_the_step_with_the_key_hides_it(
     workflow, commands: Callable[[str, str], Path], tmp_path: Path, key: str, body: str, code: int, shown: bool
 ) -> None:
     steps = workflow["jobs"]["record"]["steps"]
-    commands("python", body)
+    calls = commands("python", body)
     runs = tmp_path / "examples" / "holmesgpt" / "runs"
     runs.mkdir(parents=True)
     env = {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path)}
     result = subprocess.run(
         ["bash", "-e", "-c", steps[index(steps, "holmes_agent.py")]["run"]],
-        env=env | {"GEMINI_API_KEY": key},
+        env=env | {"GEMINI_API_KEY": key, "CASE": "a-case"},
         cwd=tmp_path,
         capture_output=True,
         text=True,
     )
     assert result.returncode == code, result.stderr
+    assert calls.read_text() == ("examples/holmesgpt/holmes_agent.py a-case\n" if key else "")
     assert ("answer" in result.stdout) is shown
     assert "a-key" not in result.stdout + result.stderr
     assert not (runs / "live.json").exists()
