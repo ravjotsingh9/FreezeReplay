@@ -60,6 +60,8 @@ if __name__ == "__main__":
 - **What is wrapped:** Only `chat.completions.create` (OpenAI) and `messages.create` (Anthropic) are recorded and replayed. Other methods, such as `responses.create`, go to the live API, also during a check. Streaming (`stream=True`) is not supported.
 - **Anthropic:** Replace the client wrapper with `client = freezereplay.anthropic.wrap(Anthropic())` and call `client.messages.create(model=..., max_tokens=..., system=..., messages=..., tools=...)`. During replay, `create` returns an object that stands in for the SDK's `Message`, with `.content` blocks (`text`, `tool_use`), `.stop_reason`, `.usage`, and `.model_dump(exclude_none=True)`.
 - **Async agents:** `AsyncOpenAI`, `AsyncAnthropic`, and `async def` tools work without extra setup. Write `async def run_agent(task):` and `await` the calls as usual. Parallel calls with `asyncio.gather(...)` also work.
+- **Tool values:** `@freezereplay.tool` never changes what a tool takes or returns in a live run. To record a call, its arguments and result must be text, numbers, lists, objects with text keys, or models and dataclasses made of them. A call with another value, such as a `datetime`, still works, but `freeze` and `--update` refuse the recording and name the tool.
+- **Worker threads:** Calls in a `ThreadPoolExecutor` or `threading.Thread` get their responses from the recording too. Wait for your threads before the agent returns: a call that starts after the check has ended runs live.
 - **Custom tool names:** Use `@freezereplay.tool(name="lookup_weather")` to override the recorded tool name.
 - **Updating recordings:** `freezereplay.check("frozen/weather-paris.json", agent=run_agent, update=True)` (or `freezereplay check --update`) always runs live even if called inside an existing replay context.
 - **No SDK dependency:** `freezereplay.openai` and `freezereplay.anthropic` do not import the `openai` or `anthropic` packages.
@@ -161,7 +163,7 @@ Rules for manual instrumentation:
 - Pass only JSON-serializable values (`str`, `int`, `float`, `bool`, `None`, `list`, and `dict`; `NaN`/`Infinity` are rejected).
 - Always pass your agent's own configured model name as `model` in `session.serve(...)` and `gen_ai.request.model` so model changes are detected during replay.
 - `run_agent` may be sync or `async def`; `session.serve(...)` and `session.serve_tool(...)` are synchronous, also inside `async def` functions, so call them without `await`.
-- If your agent runs calls in worker threads, pass the context to each thread, for example with `contextvars.copy_context().run`. Otherwise `active_session()` returns `None` there, and the call goes to the live model or tool.
+- `active_session()` also works in a worker thread that has no context of its own: it returns the session of the running check. If more than one check or recording is running, it raises `FrozenRunMiss` instead, because the call could belong to any of them. To avoid that, start the thread with `contextvars.copy_context().run`. This also keeps the thread's spans below the agent's span.
 
 The [HolmesGPT example](../examples/holmesgpt/README.md) uses these rules to connect an existing agent that has its own model client and tool runner.
 

@@ -7,7 +7,7 @@ from typing import Any
 
 from freezereplay.files import InputError, read_json
 from freezereplay.path import CALL_LISTS, LLM, call_kind, freeze_path, path_roots, walk_calls
-from freezereplay.record import DEFAULT_OUT, decode_attribute
+from freezereplay.record import DEFAULT_OUT, NOT_RECORDED, decode_attribute
 from freezereplay.record import SCHEMA_VERSION as RUN_SCHEMA
 from freezereplay.redact import Redactor, Rules, write_checked
 from freezereplay.tokens import OPERATIONS
@@ -37,6 +37,7 @@ def extract_frozen_run(run: dict[str, Any]) -> dict[str, Any]:
     task_id = task.get("id") if isinstance(task, dict) else None
     if not task_id:
         raise InputError("the run has no task id")
+    _require_values(run)
     llm_calls: list[dict[str, Any]] = []
     tool_calls: list[dict[str, Any]] = []
     roots = path_roots((run.get("trace") or {}).get("roots") or [])
@@ -78,6 +79,17 @@ def extract_frozen_run(run: dict[str, Any]) -> dict[str, Any]:
     }
     _require_calls(frozen)
     return frozen
+
+
+def _require_values(run: dict[str, Any]) -> None:
+    """Refuse a recording with a call that could not be stored in full. Replay would answer it wrongly."""
+    for span in walk_calls((run.get("trace") or {}).get("roots") or []):
+        reason = span["attributes"].get(NOT_RECORDED)
+        if reason:
+            raise InputError(
+                f"{span.get('name')} cannot be recorded ({reason}). "
+                "Use text, numbers, lists, and objects with text keys for a tool's arguments and result"
+            )
 
 
 def _require_calls(frozen: dict[str, Any]) -> None:

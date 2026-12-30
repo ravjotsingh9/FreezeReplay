@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import datetime
 import decimal
 import threading
@@ -17,7 +18,9 @@ from typing import Any
 import pytest
 
 import freezereplay
-from freezereplay.record import record_run
+from freezereplay.freeze import write_frozen_run
+from freezereplay.record import record_run, write_run
+from freezereplay.replay import FrozenRunMiss, ReplaySession, active_session, use_session
 
 # Ordinary Python values. JSON can hold only the first one.
 VALUES = [
@@ -153,3 +156,118 @@ def test_a_model_call_stays_offline_during_a_check(start: Callable[..., Any], tm
 
     check_quietly(frozen, agent)
     assert len(requests) == 1, "the check called the live model"
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["plain", "agent span"])
+def test_an_unchanged_agent_with_worker_threads_passes(wrapped: bool, tmp_path: Path) -> None:
+    ran: list[str] = []
+
+    @freezereplay.tool
+    def refund(order_id: str) -> dict[str, str]:
+        ran.append(order_id)
+        return {"refunded": order_id}
+
+    def agent(task: dict[str, Any], order_id: str = "1842") -> str:
+        return str(in_pool(lambda: refund(order_id)))
+
+    if wrapped:
+        agent = freezereplay.agent("refund")(agent)
+    frozen = tmp_path / "frozen.json"
+    freezereplay.check(frozen, agent=agent, task_id="task-1", update=True)
+
+    verdict = freezereplay.check(frozen, agent=agent)
+    assert verdict["verdict"] == "pass", verdict["first_drift"]
+    changed = freezereplay.check(frozen, agent=lambda task: agent(task, order_id="1843"))
+    assert changed["first_drift"]["kind"] == "frozen_run_miss"
+    assert ran == ["1842"]
+
+
+def test_a_thread_that_could_belong_to_two_runs_is_refused(tmp_path: Path) -> None:
+    ran: list[str] = []
+
+    @freezereplay.tool
+    def refund(order_id: str) -> str:
+        ran.append(order_id)
+        return "ok"
+
+    frozen = {"schema_version": "freezereplay.frozen.v1", "llm_calls": [], "tool_calls": [], "trace": {"roots": []}}
+    first, second = ReplaySession(frozen), ReplaySession(frozen)
+    with use_session(first), use_session(second), pytest.raises(FrozenRunMiss, match="without a context"):
+        in_pool(lambda: refund("1842"))
+    # Both fail, because the thread itself could have hidden the error.
+    for session in (first, second):
+        with pytest.raises(FrozenRunMiss, match="without a context"):
+            session.assert_consumed()
+
+    # The same for a live recording that is made during a check.
+    outer = ReplaySession(frozen)
+    with use_session(outer), use_session(None):
+        with pytest.raises(FrozenRunMiss, match="without a context"):
+            in_pool(lambda: refund("1842"))
+        with ThreadPoolExecutor(1) as pool:
+            assert pool.submit(contextvars.copy_context().run, refund, "live").result() == "ok"
+    assert ran == ["live"]
+
+
+def test_nothing_stays_bound_after_a_check(tmp_path: Path) -> None:
+    session = ReplaySession({"llm_calls": [], "tool_calls": [], "trace": {"roots": []}})
+    with contextlib.suppress(RuntimeError), use_session(session):
+        assert in_pool(active_session) is session
+        raise RuntimeError
+    assert active_session() is None
+    assert in_pool(active_session) is None
+
+
+# --- A value that cannot be stored stops the recording, not the tool ---
+
+
+class Broken:
+    def model_dump(self, **_: Any) -> dict[str, Any]:
+        raise ValueError("password is hunter2")
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        (datetime.date(2026, 1, 2), "result: Object of type date is not JSON serializable"),
+        ({(1, 2): "x"}, "result: TypeError)"),
+        (Broken(), "result: ValueError)"),
+    ],
+    ids=["date", "key", "broken"],
+)
+def test_a_recording_names_the_tool_whose_value_it_cannot_store(value: Any, reason: str, tmp_path: Path) -> None:
+    @freezereplay.tool
+    def charge() -> Any:
+        return value
+
+    def agent(task: dict[str, Any]) -> str:
+        assert charge() is value
+        return "done"
+
+    frozen = tmp_path / "frozen.json"
+    verdict = freezereplay.check(frozen, agent=agent, task_id="task-1", update=True)
+    assert verdict["verdict"] == "fail"
+    context = verdict["first_drift"]["context"]
+    assert "execute_tool charge cannot be recorded" in context
+    assert reason in context
+    assert "hunter2" not in context
+    assert not frozen.exists()
+
+    with record_run() as exporter:
+        agent({})
+    run = write_run(exporter.spans, {"id": "task-1"}, "done", tmp_path / "live.json")
+    assert "hunter2" not in run.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot be recorded"):
+        write_frozen_run(run, tmp_path)
+
+
+def test_an_argument_that_json_cannot_hold_is_a_miss_in_a_check(tmp_path: Path) -> None:
+    @freezereplay.tool
+    def charge(when: Any) -> str:
+        return "ok"
+
+    frozen = tmp_path / "frozen.json"
+    freezereplay.check(frozen, agent=lambda task: charge("2026-01-02"), task_id="task-1", update=True)
+    verdict = freezereplay.check(frozen, agent=lambda task: charge(datetime.date(2026, 1, 2)))
+    assert verdict["first_drift"]["kind"] == "frozen_run_miss"
+    assert "a date at arguments.when" in verdict["first_drift"]["context"]

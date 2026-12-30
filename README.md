@@ -78,7 +78,7 @@ The [guide](docs/guide.md) has full OpenAI and custom OpenTelemetry examples, an
 
 - It does not judge whether an answer is good or correct.
 - It does not predict how a live model will respond to a changed prompt.
-- It does not run or test your tools during a check. Tool results come from the recording.
+- It does not run or test your tools during a check. Tool results come from the recording. A call that a background thread makes after the check has ended runs live.
 - It does not block network access. It replays only `chat.completions.create` on a client from `freezereplay.openai.wrap`, `messages.create` on a client from `freezereplay.anthropic.wrap`, `@freezereplay.tool` functions, and calls served through `active_session()`. Other methods of a wrapped client, such as `responses.create`, go to the live API.
 - It does not support streaming responses (`stream=True`) in the wrapped clients.
 - A passing check shows only that the agent repeats one recorded run. It says nothing about other inputs.
