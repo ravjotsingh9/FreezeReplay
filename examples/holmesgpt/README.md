@@ -23,6 +23,8 @@ freezereplay check --agent-config examples/holmesgpt/freezereplay.agent.yaml
 
 The output is `PASS (5 calls, 0 drifts)`.
 
+CI runs this replay for every pull request.
+
 ## Record, freeze, and check
 
 ```bash
