@@ -41,8 +41,10 @@ SYSTEM_PROMPT = (
     "Then state the root cause, the evidence for it, and how to fix it."
 )
 
-# HolmesGPT's tools run shell commands that the model writes a part of, so they must not find a key.
 API_KEY = take_api_keys(PROVIDER, MODEL)
+API_BASE = os.environ.get("HOLMES_API_BASE")
+# What the tools of a live run can see. They run shell commands that the model writes a part of, so nothing else.
+TOOL_VARIABLES = {"PATH", "HOME", "TMPDIR", "LANG", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"}
 LIVE_RUN_OUT = Path(__file__).resolve().parent / "runs" / "live.json"
 
 
@@ -61,12 +63,23 @@ def kubernetes_toolsets() -> list[Toolset]:
     return toolsets
 
 
+def protect_live_run() -> None:
+    """Let the tools reach only the temporary cluster, and hide the other environment variables from them."""
+    if not KUBECONFIG.exists():
+        raise RuntimeError("There is no temporary cluster. Run `python incident.py start` first.")
+    for name in set(os.environ) - TOOL_VARIABLES:
+        del os.environ[name]
+    os.environ["KUBECONFIG"] = str(KUBECONFIG)
+
+
 def build_agent() -> FreezeReplayToolCallingLLM:
+    if active_session() is None:
+        protect_live_run()
     llm = FreezeReplayLLM(
         model=MODEL,
         provider=PROVIDER,
         api_key=API_KEY,
-        api_base=os.environ.get("HOLMES_API_BASE"),
+        api_base=API_BASE,
         max_requests_per_minute=MAX_RPM,
     )
     tool_executor = ToolExecutor(kubernetes_toolsets())
@@ -91,10 +104,6 @@ def run_agent(task: dict) -> str:
 
 
 if __name__ == "__main__":
-    if not KUBECONFIG.exists():
-        raise SystemExit("There is no temporary cluster. Run `python incident.py start` first.")
-    # The tools of a live run can reach only the temporary cluster.
-    os.environ["KUBECONFIG"] = str(KUBECONFIG)
     with freezereplay.record_run() as exporter:
         answer = run_agent(TASK)
     out_path = freezereplay.write_run(exporter.spans, TASK, answer, LIVE_RUN_OUT)

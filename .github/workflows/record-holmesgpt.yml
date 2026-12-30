@@ -27,7 +27,8 @@ jobs:
           python-version: "3.12"
 
       - name: Install the package and HolmesGPT
-        run: pip install . -r examples/holmesgpt/requirements.txt
+        # Takes no package version that is newer than this date, so a new release cannot reach the key unseen.
+        run: pip install --uploaded-prior-to 2026-12-30T00:00:00Z . -r examples/holmesgpt/requirements.txt
 
       - name: Create the cluster and the incident
         run: python examples/holmesgpt/incident.py start
@@ -37,6 +38,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
+          GEMINI_API_KEY="${GEMINI_API_KEY//[[:space:]]/}"  # A saved secret can end with a line break.
           if [ -z "$GEMINI_API_KEY" ]; then
             echo "The holmesgpt-recording environment has no GEMINI_API_KEY secret." >&2
             exit 1

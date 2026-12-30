@@ -33,7 +33,13 @@ def test_a_live_run_records_what_the_tools_read(
     kubeconfig.parent.mkdir()
     kubeconfig.write_text("{}")
     with gemini_stand_in() as address:
-        result = run(example / "holmes_agent.py", GEMINI_API_KEY=KEY, HOLMES_API_BASE=address, HOLMES_MAX_RPM="0")
+        result = run(
+            example / "holmes_agent.py",
+            GEMINI_API_KEY=KEY,
+            HOLMES_API_BASE=address,
+            HOLMES_MAX_RPM="0",
+            OTHER="also-hidden",
+        )
     assert result.returncode == 0, result.stderr
     assert "ran out of memory" in result.stdout
     assert "loaded 10 of 20 products" in result.stdout
@@ -41,6 +47,7 @@ def test_a_live_run_records_what_the_tools_read(
     seen_by_tools = (tmp_path / "bin" / "kubectl.env").read_text()
     assert f"KUBECONFIG={kubeconfig}" in seen_by_tools
     assert KEY not in seen_by_tools
+    assert "also-hidden" not in seen_by_tools
     assert KEY not in (example / "runs" / "live.json").read_text()
 
 
@@ -49,6 +56,17 @@ def test_a_live_run_stops_without_the_temporary_cluster(
 ) -> None:
     calls = commands("kubectl", "")
     result = run(example / "holmes_agent.py", GEMINI_API_KEY=KEY, HOLMES_API_BASE="http://127.0.0.1:9")
+    assert result.returncode != 0
+    assert "incident.py start" in result.stderr
+    assert calls.read_text() == ""
+
+
+def test_recording_again_with_check_stops_without_the_temporary_cluster(
+    run: Run, commands: Callable[[str, str], Path], example: Path
+) -> None:
+    calls = commands("kubectl", "")
+    config = example / "freezereplay.agent.yaml"
+    result = run("-m", "freezereplay", "check", "--update", "--agent-config", config, GEMINI_API_KEY=KEY)
     assert result.returncode != 0
     assert "incident.py start" in result.stderr
     assert calls.read_text() == ""

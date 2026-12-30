@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -88,3 +92,41 @@ def test_every_action_is_pinned(workflow) -> None:
     used = [step["uses"] for job in workflow["jobs"].values() for step in job["steps"] if "uses" in step]
     assert used
     assert [action for action in used if not re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", action)] == []
+
+
+def test_the_job_installs_no_new_package_versions(workflow) -> None:
+    steps = workflow["jobs"]["record"]["steps"]
+    assert "--uploaded-prior-to 20" in steps[index(steps, "pip install")]["run"]
+
+
+@pytest.mark.parametrize(
+    ("key", "body", "code", "shown"),
+    [
+        ("", "echo answer", 1, False),
+        ("a-key", "echo answer", 0, True),
+        ("a-key\n", "echo answer", 0, True),
+        ("a-key", "echo answer; exit 3", 3, True),
+        ("a-key", 'echo "answer $GEMINI_API_KEY"', 1, False),
+        ("a-key", 'echo answer; echo "$GEMINI_API_KEY" > examples/holmesgpt/runs/live.json', 1, False),
+    ],
+    ids=["no-key", "good", "line-break", "failed-run", "key-in-output", "key-in-recording"],
+)
+def test_the_step_with_the_key_hides_it(
+    workflow, commands: Callable[[str, str], Path], tmp_path: Path, key: str, body: str, code: int, shown: bool
+) -> None:
+    steps = workflow["jobs"]["record"]["steps"]
+    commands("python", body)
+    runs = tmp_path / "examples" / "holmesgpt" / "runs"
+    runs.mkdir(parents=True)
+    env = {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path)}
+    result = subprocess.run(
+        ["bash", "-e", "-c", steps[index(steps, "holmes_agent.py")]["run"]],
+        env=env | {"GEMINI_API_KEY": key},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == code, result.stderr
+    assert ("answer" in result.stdout) is shown
+    assert "a-key" not in result.stdout + result.stderr
+    assert not (runs / "live.json").exists()

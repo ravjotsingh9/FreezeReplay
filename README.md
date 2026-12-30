@@ -41,7 +41,7 @@ FAIL: frozen-run miss: model call mock-refund does not match the recording
   next: If this change is intended, record the agent again. If not, undo it.
 ```
 
-To replay an open-source SRE agent that investigated a real Kubernetes cluster, see the [HolmesGPT example](examples/holmesgpt/README.md). CI runs it for every pull request.
+To replay an open-source SRE agent that investigated a real Kubernetes cluster, see the [HolmesGPT example](examples/holmesgpt/README.md). Its tool results are real; the model answers come from a local stand-in until the next recording. CI runs it for every pull request.
 
 ## Use it with Gemini
 

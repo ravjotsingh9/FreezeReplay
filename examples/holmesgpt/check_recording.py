@@ -21,7 +21,11 @@ from typing import Any
 import yaml
 
 QUERY_TOOLS = {"kubernetes_jq_query", "kubernetes_tabular_query", "kubernetes_count"}
-MEMORY_PROBLEM = re.compile(r"\bOOM|out[ -]of[ -]memory|memory limit", re.IGNORECASE)
+# Finds the usual words for the problem, not their meaning. The person who reviews the recording reads the answer.
+MEMORY_PROBLEM = re.compile(
+    r"\bOOM|out[ -]?of[ -]?memory|memory limit|(more|insufficient|exceed\w*|exhaust\w*)\b[^.]{0,40}\bmemory",
+    re.IGNORECASE,
+)
 CREDENTIAL_FIELDS = ("client-certificate-data", "client-key-data", "token", "password")
 TOKEN = re.compile(r"eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}|PRIVATE KEY-----")
 
@@ -96,8 +100,14 @@ def main() -> int:
     parser.add_argument("others", type=Path, nargs="*", help="more files to search for credentials")
     parser.add_argument("--kubeconfig", type=Path, help="look for the credentials in this file")
     args = parser.parse_args()
-    texts = {str(path): path.read_text(encoding="utf-8") for path in (args.run, *args.others)}
-    problems = [*_run_problems(json.loads(texts[str(args.run)])), *_credential_problems(texts, args.kubeconfig)]
+    try:
+        texts = {str(path): path.read_text(encoding="utf-8") for path in (args.run, *args.others)}
+        problems = [*_run_problems(json.loads(texts[str(args.run)])), *_credential_problems(texts, args.kubeconfig)]
+    except OSError as error:
+        problems = [f"cannot read {error.filename}: {error.strerror}"]
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        # Not the text of the error, which can hold a part of the file.
+        problems = [f"a file does not have the expected form ({type(error).__name__})"]
     for problem in problems:
         print(f"refused: {problem}", file=sys.stderr)
     if not problems:

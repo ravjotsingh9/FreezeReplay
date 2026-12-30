@@ -26,7 +26,8 @@ jobs:
           python-version: "3.12"
 
       - name: Install the package and HolmesGPT
-        run: pip install . pytest -r examples/holmesgpt/requirements.txt
+        # The same date as in record-holmesgpt.yml, to test the same versions.
+        run: pip install --uploaded-prior-to 2026-12-30T00:00:00Z . pytest -r examples/holmesgpt/requirements.txt
 
       - name: Record and replay with a real cluster
         run: pytest -q -o pythonpath= examples/holmesgpt/cluster_tests

@@ -106,3 +106,22 @@ def test_a_service_account_token_is_refused(check: Check) -> None:
     assert result.returncode == 1
     assert "token" in result.stderr
     assert token not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["It hit an OutOfMemory error.", "It needs more memory than its 64Mi limit.", "It exceeds the memory limit."],
+)
+def test_other_words_for_the_memory_problem_pass(check: Check, answer: str) -> None:
+    assert check(span("chat"), tool(), span("chat"), answer=answer).returncode == 0
+
+
+@pytest.mark.parametrize("text", [None, "", "{}", "[]"], ids=["missing", "empty", "no-trace", "list"])
+def test_an_unreadable_run_is_a_clear_error(run: Run, tmp_path: Path, text: str | None) -> None:
+    path = tmp_path / "live.json"
+    if text is not None:
+        path.write_text(text)
+    result = run(EXAMPLE / "check_recording.py", path)
+    assert result.returncode == 1
+    assert result.stderr.startswith("refused: ")
+    assert "Traceback" not in result.stderr

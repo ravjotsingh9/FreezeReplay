@@ -44,7 +44,7 @@ To record:
 2. The job creates the cluster and the incident, runs HolmesGPT, checks the recording, deletes the cluster, and replays the recording without the key. It then pushes the recording to a new branch, and links to it in the summary.
 3. Read the recording, and open a pull request.
 
-In a public repository, the log and the branch are public as soon as the job ends. They hold pod names, addresses, and logs from the temporary cluster. `check_recording.py` stops the job if the recording holds a credential of the cluster, has no data from the cluster, ends with a failed model call, or has an answer that does not name the memory problem.
+In a public repository, the log, the recording that the job stores as an artifact, and the branch are public before you review them. They hold pod names, addresses, and logs from the temporary cluster. `check_recording.py` stops the job if the recording holds a credential of the cluster, has no data from the cluster, ends with a failed model call, or has an answer that does not name the memory problem.
 
 The model can choose other tools each time, so each recording is different.
 
@@ -72,7 +72,7 @@ python incident.py delete
 freezereplay check
 ```
 
-The credentials of the temporary cluster are in `runs/kubeconfig`. `holmes_agent.py` uses only that file, so it cannot read another cluster that you have access to.
+The credentials of the temporary cluster are in `runs/kubeconfig`. A live run uses only that file, so it cannot read another cluster that you have access to.
 
 ## See a check fail
 
@@ -85,7 +85,7 @@ Then undo that and remove a toolset in `kubernetes_toolsets`. Tool definitions a
 - `adapter.py` has two subclasses of HolmesGPT classes:
   - `FreezeReplayLLM` passes the `litellm` module through `freezereplay.litellm.wrap`, which records each model call and answers it during a check. HolmesGPT lets a tracer replace the module, so the adapter gives it a tracer that does only this.
   - `FreezeReplayToolCallingLLM` records an `execute_tool <name>` span for each tool call. During a check, it returns the recorded `StructuredToolResult`.
-- `holmes_agent.py` is the entry point for the live run and for `freezereplay check`. HolmesGPT's tools run shell commands that the model writes a part of, so it takes the API keys out of the environment before they run.
+- `holmes_agent.py` is the entry point for the live run and for `freezereplay check`. HolmesGPT's tools run shell commands that the model writes a part of, so a live run removes the API keys, and all other environment variables that the tools do not need.
 
 HolmesGPT normally runs the tool calls of one model response in parallel. The adapter replaces its thread pool with a single worker, so tool calls run one at a time, in the order the model asked for them. This keeps the order of tool messages the same in every run.
 
@@ -107,7 +107,7 @@ All are optional, except that a live run needs an API key.
 
 ```bash
 pip install pytest
-pytest examples/holmesgpt/tests          # no key and no cluster
+pytest examples/holmesgpt/tests          # needs jq, no key and no cluster
 pytest examples/holmesgpt/cluster_tests  # creates and deletes a cluster, and needs no key
 ```
 
