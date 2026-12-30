@@ -30,6 +30,16 @@ PAYLOAD_ATTRS = {
     "gen_ai.tool.call.result",
     *SETUP_ATTRS,
 }
+# Where ``changing_values`` applies: what the agent sent or said. A date in any other attribute, such as the name of
+# a model or a setting, can be a version.
+CHANGING_ATTRS = {
+    "gen_ai.input.messages",
+    "gen_ai.tool.call.arguments",
+    "gen_ai.tool.call.id",
+    "freezereplay.task.prompt",
+    "freezereplay.final_answer",
+    *SETUP_ATTRS,
+}
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 

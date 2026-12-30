@@ -22,7 +22,7 @@ from freezereplay.replay import active_session
 from tests.adapters.test_litellm import MODEL as GEMINI_MODEL
 from tests.adapters.test_litellm import Gemini, reply
 from tests.adapters.test_real_sdks import Server, completion, message
-from tests.helpers import DEMO_CONFIG, Run, ScriptedLLM, ask, together, write_agent
+from tests.helpers import DEMO_CONFIG, Run, ScriptedLLM, ask, write_agent
 
 Agent = Callable[[dict[str, Any]], Any]
 
@@ -195,6 +195,9 @@ SAME = [
     pytest.param(["uuid"], f"call-{ID_1}", f"call-{ID_2.upper()}", 1, id="uuid"),
     pytest.param([RUN_ID], "See run-1, run-2", "See run-7, run-812", 2, id="own rule"),
     pytest.param([{"code": "id=(?P<v>[0-9]+)"}], "id=5", "id=6", 1, id="own rule with a group"),
+    pytest.param(
+        ["date", {"due": "due [0-9-]+"}], f"due {ONE_DAY}", f"due {NEXT_DAY}", 1, id="two rules for one value"
+    ),
     pytest.param(["date"], f"{ONE_DAY} to {ONE_DAY}", f"{ONE_DAY} to {NEXT_DAY}", 1, id="equal dates may differ"),
     pytest.param(["date"], f"{ONE_DAY} to {NEXT_DAY}", f"{NEXT_DAY} to {NEXT_DAY}", 1, id="dates may become equal"),
     pytest.param(["date"], [1, ONE_DAY, [ONE_DAY]], [1, NEXT_DAY, [NEXT_DAY]], 1, id="list"),
@@ -375,7 +378,9 @@ def test_a_changed_final_answer_fails_and_only_that_is_shown(tmp_path: Path) -> 
     }
 
 
-def own_spans(day: str, run_id: str, note: str = "Be brief", agent_name: str = "reporter") -> Agent:
+def own_spans(
+    day: str, run_id: str, note: str = "Be brief", agent_name: str = "reporter", call_name: str = "chat own-model"
+) -> Agent:
     """An agent that makes its spans itself, with the model and the tools of the test helpers."""
 
     def agent(task: dict[str, Any]) -> str:
@@ -389,26 +394,21 @@ def own_spans(day: str, run_id: str, note: str = "Be brief", agent_name: str = "
             span.set_attribute("gen_ai.tool.definitions", attr_value([{"name": "look_up", "description": day}]))
             run.tool(request, tell_model=False)
             with run.step("ask"):
-                return ScriptedAnswer(run).ask(f"It is {day}.")
+                return ask_own_model(run, call_name, f"It is {day}.")
 
     return agent
 
 
-class ScriptedAnswer:
-    """Gives the model call the same names in a recording and a check."""
-
-    def __init__(self, run: Run) -> None:
-        self.run = run
-
-    def ask(self, prompt: str) -> str:
-        with self.run.step("chat own-model") as span:
-            span.set_attribute("gen_ai.operation.name", "chat")
-            span.set_attribute("gen_ai.request.model", "own-model")
-            messages = [{"role": "user", "content": prompt}]
-            span.set_attribute("gen_ai.input.messages", attr_value(messages))
-            answer = self.run.call_model(messages)["message"]
-            span.set_attribute("gen_ai.output.messages", attr_value([answer]))
-        return answer["content"]
+def ask_own_model(run: Run, call_name: str, prompt: str) -> str:
+    """A model call with the same names in a recording and a check."""
+    with run.step(call_name) as span:
+        span.set_attribute("gen_ai.operation.name", "chat")
+        span.set_attribute("gen_ai.request.model", "own-model")
+        messages = [{"role": "user", "content": prompt}]
+        span.set_attribute("gen_ai.input.messages", attr_value(messages))
+        answer = run.call_model(messages)["message"]
+        span.set_attribute("gen_ai.output.messages", attr_value([answer]))
+    return answer["content"]
 
 
 def test_spans_of_the_agent_itself(tmp_path: Path) -> None:
@@ -429,6 +429,12 @@ def test_a_date_in_the_agent_name_is_compared(tmp_path: Path) -> None:
     after = own_spans(ONE_DAY, ID_1, agent_name=f"v-{NEXT_DAY}")
     [failure] = check(tmp_path, before, after, *ALL)["failures"]
     assert failure["field_path"] == ["gen_ai.agent.name"]
+
+
+def test_a_date_in_the_span_name_of_a_call_is_compared(tmp_path: Path) -> None:
+    before = own_spans(ONE_DAY, ID_1, call_name="chat own-model-2024-08-06")
+    after = own_spans(ONE_DAY, ID_1, call_name="chat own-model-2024-11-20")
+    assert check(tmp_path, before, after, *ALL)["first_drift"]["kind"] == "renamed_span"
 
 
 # --- The other adapters ---
@@ -454,7 +460,8 @@ def test_anthropic(tmp_path: Path) -> None:
     assert_passes(check(tmp_path, before, after, "date"), changed=1)
 
     # The system prompt is not part of the request that a replay matches, so the comparison has to find this.
-    [failure] = check(tmp_path, before, anthropic_agent(NEXT_DAY, "Be kind"), "date")["failures"]
+    after = anthropic_agent(NEXT_DAY, "Be kind")
+    [failure] = check(tmp_path, anthropic_agent(ONE_DAY), after, "date")["failures"]
     assert failure["field_path"] == ["gen_ai.system_instructions"]
     assert failure["replay"] == f"Today is {ONE_DAY}. Be kind."
 
@@ -555,25 +562,24 @@ def test_parallel_calls_in_another_order_on_another_day(tmp_path: Path) -> None:
 
 
 def test_parallel_steps_in_another_order_on_another_day(tmp_path: Path) -> None:
-    def agent(day: str, *names: str, parallel: bool = False) -> Agent:
-        def worker(name: str) -> None:
-            with Run().step("worker"):
-                save(f"{name} of {day}")
-
+    def agent(*values: str) -> Agent:
         def run(task: dict[str, Any]) -> str:
-            jobs = [lambda name=name: worker(name) for name in names]
-            together(jobs) if parallel else [job() for job in jobs]
+            for value in values:
+                with Run().step("worker"):
+                    save(value)
             return "Done."
 
         return run
 
     rules = policy(tmp_path, "date")
-    frozen = record(tmp_path, agent(ONE_DAY, "orders", "refunds"), rules)
+    # Each step has its own date, so a step that is compared with the wrong one shows.
+    frozen = record(tmp_path, agent(f"orders of {ONE_DAY}", f"refunds of {NEXT_DAY}"), rules)
     recorded = json.loads(frozen.read_text(encoding="utf-8"))
     for node in recorded["trace"]["roots"]:
         node["parallel"] = 0
     frozen.write_text(json.dumps(recorded), encoding="utf-8")
-    assert_passes(freezereplay.check(frozen, agent=agent(NEXT_DAY, "refunds", "orders"), policy=rules), changed=1)
+    after = agent("refunds of 2027-02-01", "orders of 2027-01-31")
+    assert_passes(freezereplay.check(frozen, agent=after, policy=rules), changed=2)
 
 
 # --- Redaction comes first ---
@@ -596,7 +602,14 @@ def test_a_secret_that_matches_a_rule_is_still_redacted(tmp_path: Path) -> None:
     assert ID_2 not in out.read_text(encoding="utf-8") and ID_2 not in json.dumps(verdict)
 
 
-@pytest.mark.parametrize("secret", [lambda key: {"api_key": key}, lambda key: f"password={key}"], ids=["field", "text"])
+SECRETS = [
+    pytest.param(lambda key: {"api_key": key}, id="field"),
+    pytest.param(lambda key: f"password={key}", id="text"),
+    pytest.param(lambda key: json.dumps({"password": [key]}), id="list in JSON text"),
+]
+
+
+@pytest.mark.parametrize("secret", SECRETS)
 def test_a_secret_must_stay_the_same_also_if_a_rule_matches_it(secret: Callable[[str], Any], tmp_path: Path) -> None:
     before, after = saves(secret(ID_1), secret(ID_1)), saves(secret(ID_2), secret(ID_3))
     verdict = check(tmp_path, before, after, "uuid")
@@ -604,7 +617,7 @@ def test_a_secret_must_stay_the_same_also_if_a_rule_matches_it(secret: Callable[
     assert ID_2 not in json.dumps(verdict) and ID_3 not in json.dumps(verdict)
 
 
-@pytest.mark.parametrize("secret", [lambda key: {"api_key": key}, lambda key: f"password={key}"], ids=["field", "text"])
+@pytest.mark.parametrize("secret", SECRETS)
 def test_a_secret_in_a_recording_that_was_not_redacted(secret: Callable[[str], Any], tmp_path: Path) -> None:
     frozen = record(tmp_path, saves("?"))
     old = json.loads(frozen.read_text(encoding="utf-8"))
@@ -715,6 +728,7 @@ def test_a_reference_run_from_another_day(tmp_path: Path) -> None:
         ("[dat]", "changing_values has no rule called dat. Rules: date, time, uuid"),
         ("date", "changing_values must be a list"),
         ("[date, date]", "changing_values uses a name twice, or the name of a built-in rule"),
+        ("[date, {date: x}]", "changing_values uses a name twice, or the name of a built-in rule"),
         ("[{date: x}]", "changing_values uses a name twice, or the name of a built-in rule"),
         ("['a: x', 'a: y']", "changing_values uses a name twice, or the name of a built-in rule"),
         ("['a: (']", "changing_values a is not a valid pattern"),

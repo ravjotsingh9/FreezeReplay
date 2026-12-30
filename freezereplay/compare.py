@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,8 @@ from freezereplay.redact.placeholders import canonical, placeholder_names, renam
 COMPARE_SCHEMA = "freezereplay.compare.v1"
 # The tool arguments on a span, and any value inside them.
 ARGUMENTS_PATH = re.compile(r"attributes\.gen_ai\.tool\.call\.arguments(?=[.\[]|$)")
+# Takes a reference span and a replay span, and returns the second one without the differences to ignore.
+Restore = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
 
 
 def load_tree(path: Path) -> dict[str, Any]:
@@ -117,12 +120,17 @@ def _compare_nodes(
         )
 
 
-def line_up_parallel(reference: list[dict[str, Any]], replay: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return the replay spans with every parallel group, at any depth, in the order of the reference."""
-    paired = _pair_parallel(reference, replay)
+def line_up_parallel(
+    reference: list[dict[str, Any]], replay: list[dict[str, Any]], restore: Restore | None = None
+) -> list[dict[str, Any]]:
+    """Return the replay spans with every parallel group, at any depth, in the order of the reference.
+
+    ``restore`` is used only to find the order.
+    """
+    paired = _pair_parallel(reference, replay, restore)
     return [
         *(
-            {**new, "children": line_up_parallel(old.get("children") or [], new.get("children") or [])}
+            {**new, "children": line_up_parallel(old.get("children") or [], new.get("children") or [], restore)}
             for old, new in zip(reference, paired, strict=False)
         ),
         *paired[len(reference) :],
@@ -132,6 +140,7 @@ def line_up_parallel(reference: list[dict[str, Any]], replay: list[dict[str, Any
 def _pair_parallel(
     reference: list[dict[str, Any]],
     replay: list[dict[str, Any]],
+    restore: Restore | None = None,
 ) -> list[dict[str, Any]]:
     """Put replay spans of a parallel group next to the reference span they match best.
 
@@ -143,18 +152,25 @@ def _pair_parallel(
         if end - start > 1:
             for base_child in reference[start:end]:
                 if unused:
-                    best = min(range(len(unused)), key=lambda i: _difference(base_child, unused[i]))
+                    best = min(range(len(unused)), key=lambda i: _difference(base_child, unused[i], restore))
                     paired.append(unused.pop(best))
         paired.extend(unused)
     return [*paired, *replay[len(reference) :]]
 
 
-def _difference(reference: dict[str, Any], replay: dict[str, Any]) -> tuple[bool, int, int]:
-    """How far apart two spans are. The numbers of placeholders count last, as they may not be final yet."""
+def _difference(
+    reference: dict[str, Any], replay: dict[str, Any], restore: Restore | None = None
+) -> tuple[bool, int, int]:
+    """How far apart two spans are.
+
+    What ``restore`` ignores counts last, and so do the numbers of placeholders, as they may not be final yet.
+    """
     exact = _count_drifts(reference, replay)
+    if restore:
+        replay = restore(reference, line_up_parallel([reference], [replay], restore)[0])
     names = {name: name.rsplit(":", 1)[0] for name in placeholder_names([reference, replay])}
-    without_numbers = _count_drifts(renamed_in(reference, names), renamed_in(replay, names)) if names else exact
-    return _child_key(reference) != _child_key(replay), without_numbers, exact
+    real = _count_drifts(renamed_in(reference, names), renamed_in(replay, names)) if names or restore else exact
+    return _child_key(reference) != _child_key(replay), real, exact
 
 
 def _count_drifts(reference: dict[str, Any], replay: dict[str, Any]) -> int:
