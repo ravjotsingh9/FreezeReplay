@@ -44,6 +44,7 @@ def recorded() -> Iterator[dict[str, Any]]:
                 HOLMES_API_BASE=address,
                 HOLMES_MAX_RPM="0",
             )
+        print(LIVE.read_text())  # pytest shows this only when a step below fails.
         python("-m", "freezereplay", "freeze", "--run", LIVE, "--out", FROZEN)
         python(EXAMPLE / "check_recording.py", LIVE, FROZEN, "--kubeconfig", KUBECONFIG)
     finally:
