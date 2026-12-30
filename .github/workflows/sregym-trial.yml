@@ -1,0 +1,73 @@
+name: SREGym trial
+
+# Temporary. Finds out if a SREGym incident fits on a standard runner. Has no key and makes no model calls.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/sregym-trial.yml
+
+permissions:
+  contents: read
+
+jobs:
+  sregym-trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PROBLEM: namespace_memory_limit
+      KUBECONFIG: ${{ github.workspace }}/kubeconfig
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SREGym/SREGym
+          ref: 87b637ffd9f0e7c2ed23c206179675cbcebef6ac
+          submodules: true
+          path: sregym
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Helm 4, uv, and SREGym
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/helm.tgz" https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+          echo "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  $RUNNER_TEMP/helm.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/helm.tgz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          pip install --uploaded-prior-to 2026-12-30T00:00:00Z uv
+          cd sregym
+          uv sync --frozen --no-dev
+
+      - name: Measure the machine
+        run: |
+          nproc; free -m; df -h /
+          nohup bash -c 'while true; do echo "$(date -u +%T) memory_used_mb=$(free -m | awk "/^Mem/{print \$3}") swap_used_mb=$(free -m | awk "/^Swap/{print \$3}") disk_used_mb=$(df -m --output=used / | tail -1) load=$(cut -d" " -f1 /proc/loadavg)"; sleep 10; done' > "$RUNNER_TEMP/usage.txt" 2>&1 &
+
+      - name: Create the cluster
+        run: |
+          sudo sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576
+          cd sregym
+          time bash kind/setup_kind_cluster.sh
+
+      - name: Create the incident
+        run: |
+          cd sregym
+          time uv run --frozen --no-dev main.py --use-external-harness --profile svelte --problem "$PROBLEM"
+
+      - name: Show what an agent would see
+        if: always()
+        run: |
+          kubectl get namespaces --show-labels || true
+          kubectl get pods -A -o wide || true
+          kubectl get deployments,replicasets,cronjobs,jobs,services,configmaps,resourcequotas -n hotel-reservation --show-labels || true
+          kubectl get events -n hotel-reservation --field-selector type=Warning || true
+          kubectl get all,configmaps,resourcequotas -n hotel-reservation -o yaml | grep -inE 'sregym|fault|inject|chaos|failure|benchmark' | sort -u -k2 | head -60 || true
+
+      - name: Show the use of the machine
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/usage.txt" || true
+          df -h /
