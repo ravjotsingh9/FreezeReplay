@@ -16,6 +16,7 @@ pip install -e ".[dev]"
 ```bash
 ruff check .
 ruff format --check .
+mypy freezereplay
 pytest -q
 freezereplay check --agent-config examples/refund/freezereplay.agent.yaml
 ```

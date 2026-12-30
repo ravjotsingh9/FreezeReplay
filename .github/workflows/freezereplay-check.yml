@@ -58,6 +58,9 @@ jobs:
           ruff check .
           ruff format --check .
 
+      - name: Run mypy
+        run: mypy freezereplay
+
       - name: Run test suite
         # Clear the pythonpath from pyproject.toml and put the checkout last on sys.path,
         # so tests.helpers is found but freezereplay still comes from site-packages.
