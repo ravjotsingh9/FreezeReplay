@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from anthropic import Anthropic
+from anthropic import Anthropic, AsyncAnthropic
 from anthropic.resources.messages import Messages
-from openai import OpenAI
+from openai import NOT_GIVEN, AsyncOpenAI, OpenAI, omit
 from openai.resources.chat.completions import Completions
 
 import freezereplay
@@ -292,3 +292,152 @@ def test_an_unchanged_agent_that_sends_back_the_openai_message_passes(
     verdict = freezereplay.check(frozen, agent=agent)
     assert verdict["verdict"] == "pass", verdict["first_drift"]
     assert server.requests == 2
+
+
+def test_an_unchanged_agent_that_sends_back_the_anthropic_content_passes(
+    server: Server, anthropic_client: Any, tmp_path: Path
+) -> None:
+    @freezereplay.tool
+    def get_weather(city: str) -> str:
+        return "sunny"
+
+    def agent(task: dict[str, Any]) -> str:
+        messages: list[Any] = list(USER)
+        while True:
+            response = anthropic_client.messages.create(model="claude-sonnet-4", max_tokens=64, messages=messages)
+            if response.stop_reason != "tool_use":
+                return response.content[0].text
+            messages.append({"role": "assistant", "content": response.content})
+            results = [
+                {"type": "tool_result", "tool_use_id": block.id, "content": get_weather(**block.input)}
+                for block in response.content
+                if block.type == "tool_use"
+            ]
+            messages.append({"role": "user", "content": results})
+
+    asked = {
+        **message("tool_use"),
+        "content": [
+            {"type": "thinking", "thinking": "Look it up.", "signature": "c2ln"},
+            {"type": "tool_use", "id": "toolu_1", "name": "get_weather", "input": {"city": "Paris"}},
+        ],
+    }
+    server.replies = [asked, message()]
+    frozen = record(tmp_path / "frozen.json", agent)
+    verdict = freezereplay.check(frozen, agent=agent)
+    assert verdict["verdict"] == "pass", verdict["first_drift"]
+    assert server.requests == 2
+
+
+# --- Other ways to call the clients ---
+
+
+def ask_openai(client: Any, **settings: Any) -> str:
+    return client.chat.completions.create(model="gpt-4o-mini", messages=USER, **settings).choices[0].message.content
+
+
+def ask_anthropic(client: Any, **settings: Any) -> str:
+    settings = {"max_tokens": 64, **settings}
+    return client.messages.create(model="claude-sonnet-4", messages=USER, **settings).content[0].text
+
+
+def test_async_clients(server: Server, tmp_path: Path) -> None:
+    async def agent(task: dict[str, Any], effort: str = "low") -> str:
+        async with (
+            AsyncOpenAI(api_key="unused", base_url=server.url, max_retries=0) as openai_live,
+            AsyncAnthropic(api_key="unused", base_url=server.url, max_retries=0) as anthropic_live,
+        ):
+            first = await freezereplay.openai.wrap(openai_live).chat.completions.create(
+                model="gpt-4o-mini", messages=USER, reasoning_effort=effort
+            )
+            second = await freezereplay.anthropic.wrap(anthropic_live).messages.create(
+                model="claude-sonnet-4", messages=USER, max_tokens=64
+            )
+            return f"{first.choices[0].finish_reason} {second.stop_reason}"
+
+    server.replies = [completion("length"), message("max_tokens")]
+    frozen = record(tmp_path / "frozen.json", agent)
+    verdict = freezereplay.check(frozen, agent=agent)
+    assert verdict["verdict"] == "pass", verdict["first_drift"]
+    assert verdict_kind(frozen, lambda task: agent(task, effort="high")) == "changed_field"
+    assert server.requests == 2
+
+
+def verdict_kind(frozen: Path, agent: Callable[..., Any]) -> str | None:
+    return (freezereplay.check(frozen, agent=agent)["first_drift"] or {}).get("kind")
+
+
+@pytest.mark.parametrize("method", ["with_options", "copy"])
+def test_a_client_with_other_options_stays_wrapped(
+    method: str, server: Server, openai_client: Any, anthropic_client: Any, tmp_path: Path
+) -> None:
+    def agent(task: dict[str, Any]) -> str:
+        return ask_openai(getattr(openai_client, method)(timeout=5)) + ask_anthropic(
+            getattr(anthropic_client, method)(timeout=5)
+        )
+
+    server.replies = [completion(), message()]
+    frozen = record(tmp_path / "frozen.json", agent)
+    assert len(json.loads(frozen.read_text(encoding="utf-8"))["llm_calls"]) == 2
+    assert verdict_kind(frozen, agent) is None
+    assert server.requests == 2
+
+
+@pytest.mark.parametrize("ask", [ask_openai, ask_anthropic])
+def test_streaming_is_refused_in_a_recording_and_a_check(
+    ask: Callable[..., str], server: Server, openai_client: Any, anthropic_client: Any, tmp_path: Path
+) -> None:
+    client = openai_client if ask is ask_openai else anthropic_client
+
+    def streaming(task: dict[str, Any]) -> str:
+        resource = client.chat.completions if ask is ask_openai else client.messages
+        settings = {} if ask is ask_openai else {"max_tokens": 64}
+        resource.create(model="model", messages=USER, stream=True, **settings).close()
+        return "done"
+
+    reply = completion() if ask is ask_openai else message()
+    server.replies = [reply, reply]
+    refused = freezereplay.check(tmp_path / "streamed.json", agent=streaming, task_id="task-1", update=True)
+    assert refused["verdict"] == "fail"
+    assert "streaming is not supported" in refused["first_drift"]["context"]
+
+    frozen = record(tmp_path / "frozen.json", lambda task: ask(client))
+    verdict = freezereplay.check(frozen, agent=streaming)
+    assert "streaming is not supported" in verdict["first_drift"]["context"]
+    assert server.requests == 2
+
+
+def test_a_setting_that_is_not_given_is_the_same_as_none(server: Server, openai_client: Any, tmp_path: Path) -> None:
+    server.replies = [completion()]
+    frozen = record(tmp_path / "frozen.json", lambda task: ask_openai(openai_client))
+    for value in (None, NOT_GIVEN, omit):
+        unset = {"tools": value, "temperature": value, "tool_choice": value}
+        assert verdict_kind(frozen, lambda task, unset=unset: ask_openai(openai_client, **unset)) is None
+
+
+@pytest.mark.parametrize("ask", [ask_openai, ask_anthropic])
+def test_how_a_request_is_sent_is_not_recorded(
+    ask: Callable[..., str], server: Server, openai_client: Any, anthropic_client: Any, tmp_path: Path
+) -> None:
+    client = openai_client if ask is ask_openai else anthropic_client
+    server.replies = [completion() if ask is ask_openai else message()]
+    sent = {"extra_headers": {"X-Custom": "plain-value"}, "extra_query": {"trace": "plain-value"}, "timeout": 5}
+    frozen = record(tmp_path / "frozen.json", lambda task: ask(client, **sent))
+    assert "plain-value" not in frozen.read_text(encoding="utf-8")
+    assert verdict_kind(frozen, lambda task: ask(client)) is None
+
+
+@pytest.mark.parametrize("ask", [ask_openai, ask_anthropic])
+def test_a_recording_without_the_response_still_replays(
+    ask: Callable[..., str], server: Server, openai_client: Any, anthropic_client: Any, tmp_path: Path
+) -> None:
+    """Older recordings have only the messages, and so do ones from an agent that makes its own spans."""
+    client = openai_client if ask is ask_openai else anthropic_client
+    server.replies = [completion() if ask is ask_openai else message()]
+    path = record(tmp_path / "frozen.json", lambda task: ask(client))
+    frozen = json.loads(path.read_text(encoding="utf-8"))
+    frozen["llm_calls"][0].pop("response", None)
+    call = frozen["trace"]["roots"][0]["call"]
+    call["recorded"] = [key for key in call["recorded"] if key != "freezereplay.response"]
+    path.write_text(json.dumps(frozen), encoding="utf-8")
+    assert verdict_kind(path, lambda task: ask(client)) is None
