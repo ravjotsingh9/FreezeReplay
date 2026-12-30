@@ -166,7 +166,7 @@ Rules for manual instrumentation:
 - `run_agent` may be sync or `async def`; `session.serve(...)` and `session.serve_tool(...)` are synchronous, also inside `async def` functions, so call them without `await`.
 - `active_session()` also works in a worker thread that has no context of its own: it returns the session of the running check. If more than one check or recording is running, it raises `FrozenRunMiss` instead, because the call could belong to any of them. To avoid that, start the thread with `contextvars.copy_context().run`. This also keeps the thread's spans below the agent's span.
 
-The [HolmesGPT example](../examples/holmesgpt/README.md) uses these rules to connect an existing agent that has its own model client and tool runner.
+The [HolmesGPT example](../examples/holmesgpt/README.md) uses these rules to connect the tool runner of an existing agent, and the LiteLLM adapter for its model calls.
 
 ## 2. Add the agent config
 
