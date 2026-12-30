@@ -85,3 +85,31 @@ jobs:
           cd /tmp/sdist-test/freezereplay-*
           pytest -q -o pythonpath= --import-mode=append
           freezereplay check --agent-config examples/refund/freezereplay.agent.yaml --out /tmp/sdist-replay.json
+
+  # HolmesGPT pins many dependencies and does not support Python 3.14 or later, so it gets its own job.
+  holmesgpt-example:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONSAFEPATH: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the package and HolmesGPT
+        run: pip install . -r examples/holmesgpt/requirements.txt
+
+      - name: Replay the HolmesGPT recording
+        # Needs no API key. `shell: bash` turns on pipefail, so a failing check is not hidden by tee.
+        shell: bash
+        run: |
+          status=0
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          freezereplay check --agent-config examples/holmesgpt/freezereplay.agent.yaml --out /tmp/holmesgpt-replay.json 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
