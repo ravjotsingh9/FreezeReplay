@@ -56,6 +56,8 @@ The examples are not part of the package. `examples/refund/` holds the demo agen
 - **Strict ordering by default.** Sequential calls must match in exact recorded order; only sibling calls within the same [parallel group](glossary.md#parallel-group) may execute in any order.
 - **Exact payload matching.** Messages, tool arguments, tool results, system instructions, and tool definitions are compared verbatim (no fuzzy matching, whitespace normalization, or LLM-based equivalence). Text and structured values stay distinct.
 - **Fail closed.** A missing agent, missing task, broken recording, missing explicitly named policy file, unreadable policy, or unknown policy key fails the command. Only an absent default `freezereplay.yaml` falls back to built-in defaults with a notice on `stderr`.
+- **Never live by accident.** A call from a thread without a context goes to the running check. If more than one check or recording is running, it is refused.
+- **Never break the agent.** A tool value that cannot be stored stops the recording, not the tool.
 - **First miss is final.** A frozen-run miss stays failed for every subsequent call even if the agent catches the exception.
 - **Offline replay.** Checks, tests, and the demo need no API key and make no live model or tool calls through FreezeReplay.
 - **Redact then search.** Files are redacted, then searched, then written. A leftover credential blocks the write even if its rule is in `redact_off` (unless listed in `redact_allow_credentials`).

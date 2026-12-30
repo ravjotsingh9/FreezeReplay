@@ -11,7 +11,7 @@ from opentelemetry import trace
 from opentelemetry.trace import SpanKind
 
 from freezereplay.adapters._common import _is_async_callable, _to_plain
-from freezereplay.record import attr_value
+from freezereplay.record import NOT_RECORDED, attr_value
 from freezereplay.replay import active_session
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -20,7 +20,25 @@ F = TypeVar("F", bound=Callable[..., Any])
 def _bind_arguments(sig: inspect.Signature, args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
     bound = sig.bind(*args, **kwargs)
     bound.apply_defaults()
-    return _to_plain(dict(bound.arguments))
+    return dict(bound.arguments)
+
+
+def _record_value(span: Any, key: str, value: Any) -> Any:
+    """Store a tool's arguments or result on its span, and return them as plain values.
+
+    This never raises, because a tool has to work the same with FreezeReplay as without it. A value that
+    cannot be stored is noted on the span, and ``freeze`` refuses the recording.
+    """
+    try:
+        plain = _to_plain(value)
+    except Exception as exc:  # From the value's own code. Its message could hold anything, so leave it out.
+        span.set_attribute(NOT_RECORDED, f"{key.rpartition('.')[2]}: {type(exc).__name__}")
+        return value
+    try:
+        span.set_attribute(key, attr_value(plain))
+    except (TypeError, ValueError, RecursionError) as exc:
+        span.set_attribute(NOT_RECORDED, f"{key.rpartition('.')[2]}: {exc}")
+    return plain
 
 
 def _replay_tool(session: Any, span: Any, tool_name: str, arguments: dict[str, Any]) -> Any:
@@ -40,12 +58,12 @@ def _wrap_tool(func: F, tool_name: str) -> F:
             with tracer.start_as_current_span(f"execute_tool {tool_name}", kind=SpanKind.INTERNAL) as span:
                 span.set_attribute("gen_ai.operation.name", "execute_tool")
                 span.set_attribute("gen_ai.tool.name", tool_name)
-                span.set_attribute("gen_ai.tool.call.arguments", attr_value(arguments))
+                recorded = _record_value(span, "gen_ai.tool.call.arguments", arguments)
                 session = active_session()
                 if session is not None:
-                    return _replay_tool(session, span, tool_name, arguments)
+                    return _replay_tool(session, span, tool_name, recorded)
                 result = await func(*args, **kwargs)
-                span.set_attribute("gen_ai.tool.call.result", attr_value(_to_plain(result)))
+                _record_value(span, "gen_ai.tool.call.result", result)
                 return result
 
         return async_wrapper  # type: ignore[return-value]
@@ -57,12 +75,12 @@ def _wrap_tool(func: F, tool_name: str) -> F:
         with tracer.start_as_current_span(f"execute_tool {tool_name}", kind=SpanKind.INTERNAL) as span:
             span.set_attribute("gen_ai.operation.name", "execute_tool")
             span.set_attribute("gen_ai.tool.name", tool_name)
-            span.set_attribute("gen_ai.tool.call.arguments", attr_value(arguments))
+            recorded = _record_value(span, "gen_ai.tool.call.arguments", arguments)
             session = active_session()
             if session is not None:
-                return _replay_tool(session, span, tool_name, arguments)
+                return _replay_tool(session, span, tool_name, recorded)
             result = func(*args, **kwargs)
-            span.set_attribute("gen_ai.tool.call.result", attr_value(_to_plain(result)))
+            _record_value(span, "gen_ai.tool.call.result", result)
             return result
 
     return sync_wrapper  # type: ignore[return-value]
