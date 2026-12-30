@@ -10,7 +10,7 @@ First version of FreezeReplay (`freezereplay` package, version `0.1.0`).
 
 ### Added
 
-- **SDK adapters and decorators**: `freezereplay.openai.wrap` and `freezereplay.anthropic.wrap` for sync and async clients, `freezereplay.litellm.wrap` for Gemini and other providers through LiteLLM, plus `@freezereplay.tool` and `@freezereplay.agent`.
+- **SDK adapters and decorators**: `freezereplay.openai.wrap` and `freezereplay.anthropic.wrap` for sync and async clients, `freezereplay.litellm.wrap` for Gemini and other providers through LiteLLM, plus `@freezereplay.tool` and `@freezereplay.agent`. Every setting of a model call is compared, and a replayed response has every recorded field.
 - **Python and pytest**: In-process `freezereplay.check()`, and a pytest plugin with the `freezereplay_check` fixture, `frozen_cases()`, and `--freezereplay-update`.
 - **CLI commands**: `freezereplay check`, `freezereplay freeze`, and `freezereplay compare`, plus `freezereplay check --json` for machine-readable verdicts (with human output and agent stdout redirected to stderr) and `freezereplay check --update` to record again in one command.
 - **Recording**: Public OpenTelemetry recording helpers (`record_run`, `setup_tracing`, `attr_value`, `write_run`, `decode_attribute`, `SCHEMA_VERSION`) capturing GenAI span trees (`freezereplay.run.v1`), including attachment to an existing `TracerProvider`. A tool value that cannot be stored stops the recording, not the tool.

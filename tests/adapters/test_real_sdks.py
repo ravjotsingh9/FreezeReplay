@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import sys
 import threading
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -39,11 +40,12 @@ class Server:
     def __init__(self) -> None:
         self.replies: list[dict[str, Any]] = []
         self.requests = 0
+        self.bodies: list[dict[str, Any]] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
-                self.rfile.read(int(self.headers["Content-Length"]))
+                outer.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
                 outer.requests += 1
                 body = json.dumps(outer.replies.pop(0)).encode()
                 self.send_response(200)
@@ -253,6 +255,8 @@ def test_anthropic_response_has_the_same_fields_in_replay(
         pytest.param(lambda response: response.usage.prompt_tokens_details.cached_tokens, id="cached_tokens"),
         pytest.param(lambda response: response.to_dict(), id="to_dict"),
         pytest.param(lambda response: response.model_dump_json(), id="model_dump_json"),
+        pytest.param(lambda response: response._request_id, id="request_id"),
+        pytest.param(lambda response: response.choices[0].message.reasoning_content, id="field_of_another_provider"),
     ],
 )
 def test_an_agent_can_read_the_whole_openai_response_in_replay(
@@ -261,7 +265,7 @@ def test_an_agent_can_read_the_whole_openai_response_in_replay(
     def agent(task: dict[str, Any]) -> str:
         return str(read(openai_client.chat.completions.create(model="gpt-4o-mini", messages=USER)))
 
-    server.replies = [completion()]
+    server.replies = [completion(reasoning_content="Say hello.")]
     verdict = freezereplay.check(record(tmp_path / "frozen.json", agent), agent=agent)
     assert verdict["verdict"] == "pass", verdict["first_drift"]
 
@@ -441,3 +445,109 @@ def test_a_recording_without_the_response_still_replays(
     call["recorded"] = [key for key in call["recorded"] if key != "freezereplay.response"]
     path.write_text(json.dumps(frozen), encoding="utf-8")
     assert verdict_kind(path, lambda task: ask(client)) is None
+
+
+@pytest.mark.parametrize("ask", [ask_openai, ask_anthropic])
+@pytest.mark.parametrize("name", ["parse", "stream", "with_raw_response", "with_streaming_response"])
+def test_other_ways_to_ask_the_model_are_refused(
+    name: str, ask: Callable[..., str], server: Server, openai_client: Any, anthropic_client: Any, tmp_path: Path
+) -> None:
+    """They do not go through ``create``. A check would miss them, and pass."""
+    client = openai_client if ask is ask_openai else anthropic_client
+    resource = client.chat.completions if ask is ask_openai else client.messages
+    reply = completion() if ask is ask_openai else message()
+
+    def agent(task: dict[str, Any]) -> str:
+        method = getattr(resource, name)
+        method = method.create if name.startswith("with_") else method
+        settings = {} if ask is ask_openai else {"max_tokens": 64}
+        answer = method(model="model", messages=USER, **settings)
+        if name == "with_streaming_response" or name == "stream":
+            with answer:
+                pass
+        return "done"
+
+    server.replies = [reply, reply]
+    refused = freezereplay.check(tmp_path / "refused.json", agent=agent, task_id="task-1", update=True)
+    assert f"{name} is not supported" in refused["first_drift"]["context"]
+    assert server.requests == 1  # The live call itself still works.
+
+    frozen = record(tmp_path / "frozen.json", lambda task: ask(client))
+    verdict = freezereplay.check(frozen, agent=agent)
+    assert f"{name} is not supported" in verdict["first_drift"]["context"]
+    assert server.requests == 2
+
+
+def test_messages_and_tools_from_iterators_are_sent_and_recorded(
+    server: Server, openai_client: Any, tmp_path: Path
+) -> None:
+    tool = {"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}}
+
+    def agent(task: dict[str, Any], content: str = "Hi") -> str:
+        return (
+            openai_client.chat.completions.create(
+                model="gpt-4o-mini", messages=({**item, "content": content} for item in USER), tools=iter([tool])
+            )
+            .choices[0]
+            .message.content
+        )
+
+    server.replies = [completion()]
+    path = record(tmp_path / "frozen.json", agent)
+    assert server.bodies[0]["messages"] == USER
+    assert server.bodies[0]["tools"] == [tool]
+    assert verdict_kind(path, agent) is None
+    assert verdict_kind(path, lambda task: agent(task, content="Bye")) == "frozen_run_miss"
+
+
+def test_a_custom_openai_tool_call_is_replayed(server: Server, openai_client: Any, tmp_path: Path) -> None:
+    def agent(task: dict[str, Any]) -> str:
+        reply = openai_client.chat.completions.create(model="gpt-4o-mini", messages=USER).choices[0].message
+        return reply.tool_calls[0].custom.input
+
+    call = {"id": "call_1", "type": "custom", "custom": {"name": "run_sql", "input": "SELECT 1"}}
+    server.replies = [completion("tool_calls", content=None, tool_calls=[call])]
+    assert verdict_kind(record(tmp_path / "frozen.json", agent), agent) is None
+
+
+def test_swapping_the_two_openai_token_limits_fails_the_check(
+    server: Server, openai_client: Any, tmp_path: Path
+) -> None:
+    """Some models refuse one of them."""
+    server.replies = [completion()]
+    frozen = record(tmp_path / "frozen.json", lambda task: ask_openai(openai_client, max_tokens=5))
+    assert verdict_kind(frozen, lambda task: ask_openai(openai_client, max_completion_tokens=5)) == "changed_field"
+
+
+def test_a_setting_that_changes_on_each_run_can_be_allowed(server: Server, openai_client: Any, tmp_path: Path) -> None:
+    def agent(task: dict[str, Any], run_id: str = "1", team: str = "a") -> str:
+        return ask_openai(openai_client, metadata={"run_id": run_id, "team": team})
+
+    server.replies = [completion()]
+    frozen = record(tmp_path / "frozen.json", agent)
+    policy = tmp_path / "policy.json"
+    allowed = {
+        "schema_version": "freezereplay.policy.v1",
+        "allowed_changed_fields": ["gen_ai.request.metadata.run_id"],
+    }
+    policy.write_text(json.dumps(allowed), encoding="utf-8")
+    assert freezereplay.check(frozen, agent=lambda task: agent(task, run_id="2"), policy=policy)["verdict"] == "pass"
+    assert freezereplay.check(frozen, agent=lambda task: agent(task, team="b"), policy=policy)["verdict"] == "fail"
+
+
+@pytest.mark.parametrize("ask", [ask_openai, ask_anthropic])
+def test_a_replay_works_without_the_sdk(
+    ask: Callable[..., str],
+    server: Server,
+    openai_client: Any,
+    anthropic_client: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A client of your own can have the same methods."""
+    client = openai_client if ask is ask_openai else anthropic_client
+    server.replies = [completion() if ask is ask_openai else message()]
+    frozen = record(tmp_path / "frozen.json", lambda task: ask(client))
+    for module in ("openai.types.chat", "anthropic.types"):
+        monkeypatch.setitem(sys.modules, module, None)
+    assert verdict_kind(frozen, lambda task: ask(client)) is None

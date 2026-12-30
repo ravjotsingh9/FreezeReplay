@@ -141,8 +141,8 @@ The [guide](docs/guide.md) has a full OpenAI example, and notes on Anthropic, as
 - It does not predict how a live model will respond to a changed prompt.
 - It does not run or test your tools during a check. Tool results come from the recording. A call that a background thread makes after the check has ended runs live.
 - It does not block network access. It replays only `chat.completions.create` on a client from `freezereplay.openai.wrap`, `messages.create` on a client from `freezereplay.anthropic.wrap`, `completion` and `acompletion` on `freezereplay.litellm.wrap(litellm)`, `@freezereplay.tool` functions, and calls served through `active_session()`. Other methods of a wrapped client, such as `responses.create`, go to the live API.
-- It does not support streaming responses (`stream=True`) in the wrapped clients.
-- The OpenAI and Anthropic wrappers record less than the LiteLLM one. They compare only some settings, such as the temperature, so a check does not notice a change to others, such as `tool_choice`. They also do not record the finish reason.
+- It does not support streaming responses (`stream=True`) in the wrapped clients. A recording or check that meets one stops.
+- The OpenAI and Anthropic wrappers are tested with the real SDKs against a local server, but not yet with the live APIs. Only Gemini is.
 - A model call that failed, such as after a rate limit, is not replayed, so a check does not test how your agent handles it ([#5](https://github.com/ravjotsingh9/FreezeReplay/issues/5)).
 - A passing check shows only that the agent repeats one recorded run. It says nothing about other inputs.
 - Redaction cannot find every secret or all personal data. Review each frozen recording before you commit it.

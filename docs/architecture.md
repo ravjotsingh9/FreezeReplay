@@ -33,11 +33,12 @@ Redaction runs before every file is written.
 | `path.py` | Extract execution paths, detect parallel call groups, and validate frozen call references |
 | `agent_config.py` | Read `freezereplay.agent.yaml` and load the agent |
 | `replay.py` | Bind the active `ReplaySession` via `contextvars`, serve recorded model and tool fixtures (including `serve_tool`), and detect mismatches |
-| `adapters/` | First-party SDK adapters and decorators (`openai.py`, `anthropic.py`, `litellm.py`, `tools.py`, `_common.py`) |
+| `adapters/` | First-party SDK adapters and decorators (`openai.py`, `anthropic.py`, `litellm.py`, `tools.py`, `_model_call.py`, `_common.py`) |
 | `adapters/tools.py` | `@freezereplay.agent` and `@freezereplay.tool` decorators for recording and replaying local agents and tools |
-| `adapters/openai.py` | Zero-dependency OpenAI and OpenAI-compatible client adapter (`wrap`) |
-| `adapters/anthropic.py` | Zero-dependency Anthropic client adapter (`wrap`) |
+| `adapters/openai.py` | OpenAI and OpenAI-compatible client adapter (`wrap`). Imports `openai` only to build a replayed response |
+| `adapters/anthropic.py` | Anthropic client adapter (`wrap`). Imports `anthropic` only to build a replayed response |
 | `adapters/litellm.py` | LiteLLM adapter (`wrap`) for Gemini and other providers. Imports `litellm` only when used |
+| `adapters/_model_call.py` | Record and replay one model call, for all three model adapters |
 | `adapters/_common.py` | Shared internal helpers for SDK adapters and decorators |
 | `normalize.py` | Make two trees comparable |
 | `compare.py` | List the differences |
