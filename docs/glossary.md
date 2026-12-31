@@ -26,7 +26,7 @@ The file stores each different message once in `messages`, and each different va
 
 A recorded call entry stored inside `llm_calls` or `tool_calls` in a [frozen run](#frozen-run) (`freezereplay/freeze.py`, `freezereplay/replay.py`):
 
-- **Model fixture (`llm_calls`)**: `index`, `model`, `input_messages` (in the file, the numbers of its entries in `messages`), `output_messages`, and `usage` (`input_tokens`, `output_tokens`). The LiteLLM adapter adds `response`, the rest of the model's response.
+- **Model fixture (`llm_calls`)**: `index`, `model`, `input_messages` (in the file, the numbers of its entries in `messages`), `output_messages`, and `usage` (`input_tokens`, `output_tokens`). The OpenAI, Anthropic, and LiteLLM adapters add `response`, the rest of the model's response.
 - **Tool fixture (`tool_calls`)**: `index`, `name`, `arguments`, `result`, and optional `error` (`type`, `message`) when the recorded tool call raised an exception.
 
 During replay, `ReplaySession` serves a deep copy of the matching fixture via the SDK adapters, `@tool`, or `active_session()` instead of calling a live model or tool.
