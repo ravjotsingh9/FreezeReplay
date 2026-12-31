@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Collection, Iterator
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -136,6 +137,9 @@ class Rules:
         self._patterns += self._project
         if self._on(EMAIL):
             self._patterns.append(_Rule(EMAIL, re.compile(EMAIL_PATTERN)))
+        # An agent sends the same messages with every model call. The key is the whole text, never the message
+        # that holds it, so a message that changes is searched again.
+        self._searched = lru_cache(maxsize=16384)(self._search)
 
     def _on(self, name: str) -> bool:
         return name not in self.off
@@ -152,6 +156,10 @@ class Rules:
 
     def spans(self, text: str) -> list[_Span]:
         """Return ordered redaction match spans for ``text``, skipping any existing ``<redacted:...>`` placeholders."""
+        # ``str(text)`` would be the name of an enum member, not its text.
+        return list(self._searched(str.__str__(text)))
+
+    def _search(self, text: str) -> tuple[_Span, ...]:
         taken = [match.span() for match in PLACEHOLDER.finditer(text)]
         found: list[_Span] = []
         while True:
@@ -162,7 +170,7 @@ class Rules:
                     found += _matches(rule, text, start, end)
                 taken = sorted({*taken, *((span.start, span.end) for span in found)})
             if len(found) == before:
-                return sorted(found)
+                return tuple(sorted(found))
 
     def changing_spans(self, text: str, redacted: list[_Span]) -> list[_Span]:
         """Return the ordered matches of the ``changing`` rules, outside of placeholders and ``redacted``, the ``spans`` of the text.

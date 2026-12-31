@@ -6,6 +6,7 @@ import json
 import re
 import sys
 from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,13 @@ def refuse_credentials(payload: Any, rules: Rules) -> None:
     patterns = {name: re.compile(text) for name, text in CREDENTIALS.items() if name not in rules.allowed}
     built_in, project = Replacer(Rules()), Replacer(rules)
 
+    @cache
+    def credentials(text: str) -> list[str]:
+        gaps = gaps_between([match.span() for match in PLACEHOLDER.finditer(text)], len(text))
+        return [
+            name for name, pattern in patterns.items() if any(pattern.search(text[start:end]) for start, end in gaps)
+        ]
+
     def search(
         value: Any, path: str, where: tuple[Any, ...], secret: bool = False, kept: bool = False
     ) -> Iterator[str]:
@@ -67,10 +75,8 @@ def refuse_credentials(payload: Any, rules: Rules) -> None:
         elif secret and not kept and _is_raw_secret(value):
             yield f"{SECRET_FIELD} in {place}"
         if isinstance(value, str):
-            for name, pattern in patterns.items():
-                gaps = gaps_between([match.span() for match in PLACEHOLDER.finditer(value)], len(value))
-                if any(pattern.search(value[start:end]) for start, end in gaps):
-                    yield f"{name} in {place}"
+            for name in credentials(str.__str__(value)):  # ``str(value)`` would be the name of an enum member.
+                yield f"{name} in {place}"
             decoded = json_value(value)
             if not kept:
                 # Redaction decodes an attribute first, and then `page.token` is not a secret name. Do the same.
