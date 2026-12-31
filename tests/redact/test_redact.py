@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from freezereplay.cli import freeze_main
-from freezereplay.freeze import write_frozen_run
+from freezereplay.freeze import load_recording, write_frozen_run
 from freezereplay.policy import load_policy
 from freezereplay.record import SCHEMA_VERSION, attr_value, attribute_encodings
 from freezereplay.redact import CREDENTIALS, RedactionError, Redactor, Rules, load_rules, write_checked
@@ -465,8 +465,9 @@ def _sends(text: str):
 def test_json_text_is_recorded_frozen_and_checked(tmp_path: Path, text: str) -> None:
     llm = ScriptedLLM(ask(call("read", body="?")), ask(text="ok"))
     frozen = record(_sends(text), llm, lambda _: text, tmp_path)
-    frozen_text = write_frozen_run(tmp_path / "live.json", tmp_path / "out", Rules()).read_text()
-    assert json.loads(frozen_text) == frozen and "<redacted:secret-field:1>" in frozen_text
+    frozen_path = write_frozen_run(tmp_path / "live.json", tmp_path / "out", Rules())
+    frozen_text = frozen_path.read_text()
+    assert load_recording(frozen_path) == frozen and "<redacted:secret-field:1>" in frozen_text
     assert not any(
         value in frozen_text for value in ("471147114711471147114711", "at least 8", 'minLength\\": 8', MAIL)
     )

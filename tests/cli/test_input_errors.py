@@ -75,7 +75,7 @@ def test_a_run_without_a_task_is_a_short_error(tmp_path: Path, capsys) -> None:
 def test_compare_refuses_frozen_runs(capsys) -> None:
     """Their values sit outside the tree, so changed values would look the same."""
     assert main(["compare", "--reference", str(DEMO), "--replay", str(DEMO)]) == 1
-    assert "got 'freezereplay.frozen.v1'" in capsys.readouterr().out
+    assert "got 'freezereplay.frozen.v2'" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("command", ["compare reference", "compare replay", "check"])

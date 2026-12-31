@@ -1,24 +1,47 @@
 {
-  "schema_version": "freezereplay.frozen.v1",
+  "schema_version": "freezereplay.frozen.v2",
   "task_id": "refund-1842",
   "task": {
     "id": "refund-1842",
     "prompt": "Please refund order 1842. The customer says the item arrived damaged."
   },
   "final_answer": "Refunded order 1842: canvas tote (arrived damaged).",
+  "messages": {
+    "1": {
+      "role": "system",
+      "content": "You are a refund agent. Look up the order with lookup_order, then tell the customer whether the refund was issued."
+    },
+    "2": {
+      "role": "user",
+      "content": "Please refund order 1842. The customer says the item arrived damaged."
+    },
+    "3": {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "call_lookup_1842",
+          "type": "function",
+          "function": {
+            "name": "lookup_order",
+            "arguments": "{\"order_id\": \"1842\"}"
+          }
+        }
+      ]
+    },
+    "4": {
+      "role": "tool",
+      "tool_call_id": "call_lookup_1842",
+      "name": "lookup_order",
+      "content": "{\"found\": true, \"order_id\": \"1842\", \"item\": \"canvas tote\", \"status\": \"delivered\", \"issue\": \"arrived damaged\", \"refund_eligible\": true}"
+    }
+  },
   "llm_calls": [
     {
       "index": 0,
       "model": "mock-refund",
       "input_messages": [
-        {
-          "role": "system",
-          "content": "You are a refund agent. Look up the order with lookup_order, then tell the customer whether the refund was issued."
-        },
-        {
-          "role": "user",
-          "content": "Please refund order 1842. The customer says the item arrived damaged."
-        }
+        "1-2"
       ],
       "output_messages": [
         {
@@ -45,34 +68,7 @@
       "index": 1,
       "model": "mock-refund",
       "input_messages": [
-        {
-          "role": "system",
-          "content": "You are a refund agent. Look up the order with lookup_order, then tell the customer whether the refund was issued."
-        },
-        {
-          "role": "user",
-          "content": "Please refund order 1842. The customer says the item arrived damaged."
-        },
-        {
-          "role": "assistant",
-          "content": null,
-          "tool_calls": [
-            {
-              "id": "call_lookup_1842",
-              "type": "function",
-              "function": {
-                "name": "lookup_order",
-                "arguments": "{\"order_id\": \"1842\"}"
-              }
-            }
-          ]
-        },
-        {
-          "role": "tool",
-          "tool_call_id": "call_lookup_1842",
-          "name": "lookup_order",
-          "content": "{\"found\": true, \"order_id\": \"1842\", \"item\": \"canvas tote\", \"status\": \"delivered\", \"issue\": \"arrived damaged\", \"refund_eligible\": true}"
-        }
+        "1-4"
       ],
       "output_messages": [
         {

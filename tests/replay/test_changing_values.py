@@ -18,6 +18,7 @@ from openai import OpenAI
 
 import freezereplay
 from freezereplay.cli import main
+from freezereplay.freeze import load_recording
 from freezereplay.record import attr_value
 from freezereplay.redact.rules import Rules
 from freezereplay.replay import active_session
@@ -384,7 +385,7 @@ def test_the_agent_gets_the_recorded_values(tmp_path: Path) -> None:
 
 def test_the_recording_keeps_the_real_values(tmp_path: Path) -> None:
     before = record(tmp_path, order_agent(ONE_DAY, ID_1), policy(tmp_path, *ALL))
-    recorded = json.loads(before.read_text(encoding="utf-8"))
+    recorded = load_recording(before)
     assert recorded["llm_calls"][0]["input_messages"][0]["content"] == f"Today is {ONE_DAY}. Find open orders."
     assert recorded["tool_calls"][0]["arguments"] == {"run_id": ID_1}
     text = before.read_bytes()

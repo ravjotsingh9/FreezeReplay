@@ -172,10 +172,12 @@ def test_the_freeze_checks_structure_and_not_payloads(tmp_path: Path) -> None:
     original = path.read_text(encoding="utf-8")
     # Only the edited result reaches a later request, so only that one fails in replay.
     for edit, exit_code in ((edit_result, 1), (edit_usage, 0), (edit_answer, 0)):
-        frozen = json.loads(original)
+        path.write_text(original, encoding="utf-8")
+        frozen, loaded = json.loads(original), load_recording(path)
         edit(frozen)
+        edit(loaded)
         path.write_text(json.dumps(frozen), encoding="utf-8")
-        assert load_frozen_run("refund-1842", path) == frozen
+        assert load_frozen_run("refund-1842", path) == loaded
         assert gate(path, tmp_path / edit.__name__) == exit_code
 
 

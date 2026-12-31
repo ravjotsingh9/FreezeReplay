@@ -1,6 +1,34 @@
 # Recordings
 
-A frozen run is a JSON file that you commit. It can hold prompts, customer data, and tool results. Review it like code. See the [glossary](glossary.md) for how a raw [recording / run](glossary.md#recording-run) (`freezereplay.run.v1`) differs from a [frozen run](glossary.md#frozen-run) (`freezereplay.frozen.v1`).
+A frozen run is a JSON file that you commit. It can hold prompts, customer data, and tool results. Review it like code. See the [glossary](glossary.md) for how a raw [recording / run](glossary.md#recording-run) (`freezereplay.run.v1`) differs from a [frozen run](glossary.md#frozen-run) (`freezereplay.frozen.v2`).
+
+## How to read one
+
+An agent sends the whole conversation again with every model call. The file stores each different message once, in `messages`, in the order in which they were first sent. Each model call lists the messages that it sent:
+
+```json
+{
+  "messages": {
+    "1": {"role": "system", "content": "You are ..."},
+    "2": {"role": "user", "content": "Alert: ..."},
+    "3": {"role": "assistant", "tool_calls": ["..."]},
+    "4": {"role": "tool", "content": "..."}
+  },
+  "llm_calls": [
+    {"index": 0, "input_messages": ["1-2"], "output_messages": ["..."]},
+    {"index": 1, "input_messages": ["1-4"], "output_messages": ["..."]}
+  ]
+}
+```
+
+- `"1-4"` stands for messages 1 to 4. An agent that shortens its history has a list such as `["1", "4-6"]`.
+- Two messages that differ in any way, such as one field or the order of the fields, are stored separately.
+- Tool definitions and system instructions are stored once too, in `tool_definitions` and `system_instructions`. A span in `trace` names the entry that it used, such as `"gen_ai.tool.definitions": "1"`.
+- A model's answer is in `output_messages` of its call, and a tool's result in `result` of its call. Both usually appear again in `messages`, as the agent sent them to the model. Agents often change them first, so review both.
+
+A check puts the full requests back together when it loads the file. A failed check names the call and the position of the message in that request, such as `input_messages[0]`.
+
+Recordings in the first format, `freezereplay.frozen.v1`, store every request in full. They still work. `freeze` and `check --update` write the new format.
 
 ## Before you commit one
 
@@ -78,7 +106,7 @@ A model call that raised an exception, such as a rate limit, is left out of the 
 
 Frozen recordings are plain JSON files. They have no digest or signature, so an edit to one can go unnoticed.
 
-On load, FreezeReplay validates structural consistency between the frozen `trace.roots` path tree and the recorded `llm_calls`/`tool_calls` lists (call count, order, tool names, and model names) and fails if they diverge.
+On load, FreezeReplay checks that every entry that a call or span names exists in the file. It refuses an entry that nothing uses, and a name that is written twice in one object, such as after a merge. It also validates structural consistency between the frozen `trace.roots` path tree and the recorded `llm_calls`/`tool_calls` lists (call count, order, tool names, and model names) and fails if they diverge.
 
 This load-time check does not verify that messages, tool arguments, tool results, or token counts inside the fixture are unaltered. For example, a manual edit to a token count passes. Review changes to frozen recordings in Git, as you do for source code.
 

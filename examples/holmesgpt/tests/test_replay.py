@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 from conftest import EXAMPLE, Run
 
+from freezereplay.freeze import load_recording
+
 RECORDING = EXAMPLE / "frozen" / "k8s-checkout-oom.json"
 RECORDINGS = sorted((EXAMPLE / "frozen").glob("*.json"))
 HOLMESGPT_TOOLS = {"kubernetes_jq_query", "kubernetes_tabular_query", "kubernetes_count", "fetch_pod_logs"}
@@ -67,6 +69,6 @@ def test_a_removed_tool_fails_the_check(run: Run, example: Path, tmp_path: Path)
 
 
 def test_the_prompts_do_not_name_the_tools_or_the_cause() -> None:
-    messages = json.loads(RECORDING.read_text())["llm_calls"][0]["input_messages"]
+    messages = load_recording(RECORDING)["llm_calls"][0]["input_messages"]
     text = " ".join(message["content"] for message in messages).lower()
     assert [word for word in (*HOLMESGPT_TOOLS, "memory", "oom", "catalog") if word in text] == []

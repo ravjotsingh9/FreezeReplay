@@ -16,7 +16,7 @@ flowchart LR
 ## Steps
 
 1. **Record.** Collect OpenTelemetry spans from a live agent run and serialize them as a span tree (`runs/live.json`).
-2. **Freeze.** Extract model call spans, tool call spans, and their enclosing parent spans into a frozen fixture (`frozen/<task>.json`). Sibling calls whose timestamps overlap are assigned a shared `parallel` group ID.
+2. **Freeze.** Extract model call spans, tool call spans, and their enclosing parent spans into a frozen fixture (`frozen/<task>.json`). Sibling calls whose timestamps overlap are assigned a shared `parallel` group ID. The file stores each different message once.
 3. **Replay.** Execute the agent against the frozen fixture. Each model or tool request must match the next expected recorded call (or any unserved call in the active parallel group) to receive its recorded response. Values that `changing_values` covers may differ, and an exact match comes first. The first mismatch raises a `FrozenRunMiss`. The session then stays failed, so an agent that catches the exception cannot hide it.
 4. **Normalize.** Remove span IDs and timestamps, and set token counts aside, so that two runs of the same path compare equal.
 5. **Compare.** Put the recorded `changing_values` in place of the new ones, then diff the normalized reference and replay span trees and collect all structural and attribute drifts.
@@ -30,6 +30,7 @@ Redaction runs before every file is written.
 | --- | --- |
 | `record.py` | Collect spans and write a run |
 | `freeze.py` | Turn a run into a frozen run, and load both |
+| `stored_once.py` | Store each message, tool list, and instruction once in the file of a frozen run, and put the full calls back together |
 | `path.py` | Extract execution paths, detect parallel call groups, and validate frozen call references |
 | `agent_config.py` | Read `freezereplay.agent.yaml` and load the agent |
 | `replay.py` | Bind the active `ReplaySession` via `contextvars`, serve recorded model and tool fixtures (including `serve_tool`), and detect mismatches |
