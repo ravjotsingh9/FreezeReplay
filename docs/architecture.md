@@ -48,6 +48,7 @@ Redaction runs before every file is written.
 | `report.py` | Explain a mismatch |
 | `check.py` | Run every step of a check for both the in-process `check()` API and the command, re-record frozen runs for `--update`, and align a replay with its frozen recording or `--reference` run |
 | `cli.py` | The commands, what they print, and their exit codes |
+| `__main__.py` | Run the commands with `python -m freezereplay` |
 | `pytest_plugin.py` | The `freezereplay_check` fixture, `frozen_cases()`, and `--freezereplay-update` |
 | `files.py` | Read JSON and YAML files, and explain what is wrong with them |
 | `tokens.py` | Find the model and tool calls, and add up their token counts |

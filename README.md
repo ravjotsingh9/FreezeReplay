@@ -8,7 +8,7 @@ An execution path covers the model and tool calls, their order (allowing unorder
 
 It works best with **Gemini, through [LiteLLM](https://github.com/BerriAI/litellm)**:
 
-- **What you ask is compared in full.** A check fails when a prompt, a tool, or any model setting changes, including Gemini's own, such as `safety_settings`.
+- **What you ask is compared.** A check fails when a prompt, a tool, or a model setting changes, including Gemini's own, such as `safety_settings`. The [guide](docs/guide.md#1-connect-your-agent) lists the few settings that are left out, such as timeouts.
 - **Responses are replayed in full.** A replayed response has the recorded finish reason, token details, and thought signatures. A check fails if your agent loses a signature that Gemini needs for its next tool call.
 - **Checks need no API key**, so they also run on pull requests from forks.
 
