@@ -128,7 +128,7 @@ def test_unsupported_recording_error_lists_every_accepted_schema(tmp_path: Path,
     path.write_text(json.dumps({"schema_version": version}), encoding="utf-8")
     with pytest.raises(ValueError) as error:
         load_recording(path)
-    assert str(error.value) == (f"{path}: expected freezereplay.frozen.v1 or freezereplay.run.v1, got {version!r}")
+    assert str(error.value) == (f"{path}: expected freezereplay.frozen.v2 or freezereplay.run.v1, got {version!r}")
 
 
 def _run_with(*operations: str) -> dict:

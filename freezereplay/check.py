@@ -25,13 +25,20 @@ from freezereplay.agent_config import (
 )
 from freezereplay.compare import compare_trees, line_up_parallel
 from freezereplay.files import InputError
-from freezereplay.freeze import DEFAULT_FROZEN_DIR, extract_frozen_run, frozen_path_for, load_recording, load_run
+from freezereplay.freeze import (
+    DEFAULT_FROZEN_DIR,
+    extract_frozen_run,
+    frozen_path_for,
+    load_recording,
+    load_run,
+    save_frozen_run,
+)
 from freezereplay.normalize import CHANGING_ATTRS, normalize_run
 from freezereplay.path import call_kind, open_path, path_roots, walk_calls
 from freezereplay.policy import DEFAULT_POLICY_PATH, VERDICT_SCHEMA, PolicyError, apply_policy, load_policy_and_rules
 from freezereplay.record import SCHEMA_VERSION as RUN_SCHEMA
 from freezereplay.record import build_tree, record_run
-from freezereplay.redact import RedactionError, Redactor, Rules, load_rules, write_checked
+from freezereplay.redact import RedactionError, Redactor, Rules, load_rules
 from freezereplay.redact.matching import Ignored
 from freezereplay.replay import (
     AgentError,
@@ -271,7 +278,7 @@ def update_frozen_run(
             "trace": tree,
         }
         frozen_payload = extract_frozen_run(active_redactor.redact_run(run_payload))
-    return write_checked(Path(frozen_path), frozen_payload, active_redactor.rules)
+    return save_frozen_run(Path(frozen_path), frozen_payload, active_redactor.rules)
 
 
 def _same_file(first: Path, second: Path) -> bool:

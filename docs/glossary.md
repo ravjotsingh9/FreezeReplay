@@ -14,17 +14,19 @@ The hierarchical tree of spans (`trace.roots`) reconstructed from `parent_span_i
 
 A redacted JSON capture of one agent execution written by `write_run` (`schema_version: "freezereplay.run.v1"`, defaulting to `runs/live.json` for live runs; `freezereplay check` writes replays to a temporary file unless `--out` or `replay` is configured). It stores `task`, `final_answer`, `token_totals`, and the full `trace` span tree (`freezereplay/record.py`).
 
-In CLI messages and docs, "recording" is also used broadly for either a raw run (`freezereplay.run.v1`) or a [frozen run](#frozen-run) (`freezereplay.frozen.v1`), since `load_recording` accepts both (`freezereplay/freeze.py`).
+In CLI messages and docs, "recording" is also used broadly for either a raw run (`freezereplay.run.v1`) or a [frozen run](#frozen-run) (`freezereplay.frozen.v2`), since `load_recording` accepts both (`freezereplay/freeze.py`).
 
 ## Frozen run
 
-The JSON file that you commit and that CI checks against. It is created by `freezereplay freeze` (`schema_version: "freezereplay.frozen.v1"`, defaulting to `frozen/<task_id>.json`). It extracts `task_id`, `task`, `final_answer`, flat indexed fixture lists (`llm_calls` and `tool_calls`), and the pruned `trace.roots` path referencing those fixtures by `call.kind` and `call.index` (`freezereplay/freeze.py`, `freezereplay/path.py`).
+The JSON file that you commit and that CI checks against. It is created by `freezereplay freeze` (`schema_version: "freezereplay.frozen.v2"`, defaulting to `frozen/<task_id>.json`). It extracts `task_id`, `task`, `final_answer`, flat indexed fixture lists (`llm_calls` and `tool_calls`), and the pruned `trace.roots` path referencing those fixtures by `call.kind` and `call.index` (`freezereplay/freeze.py`, `freezereplay/path.py`).
+
+The file stores each different message once in `messages`, and each different value of the tool definitions and system instructions once in `tool_definitions` and `system_instructions`. Model calls and spans name these entries by number (`freezereplay/stored_once.py`). `load_recording` returns full calls, in the shape of the older `freezereplay.frozen.v1` format. See [how to read one](recordings.md#how-to-read-one).
 
 ## Fixture
 
 A recorded call entry stored inside `llm_calls` or `tool_calls` in a [frozen run](#frozen-run) (`freezereplay/freeze.py`, `freezereplay/replay.py`):
 
-- **Model fixture (`llm_calls`)**: `index`, `model`, `input_messages`, `output_messages`, and `usage` (`input_tokens`, `output_tokens`). The LiteLLM adapter adds `response`, the rest of the model's response.
+- **Model fixture (`llm_calls`)**: `index`, `model`, `input_messages` (in the file, the numbers of its entries in `messages`), `output_messages`, and `usage` (`input_tokens`, `output_tokens`). The LiteLLM adapter adds `response`, the rest of the model's response.
 - **Tool fixture (`tool_calls`)**: `index`, `name`, `arguments`, `result`, and optional `error` (`type`, `message`) when the recorded tool call raised an exception.
 
 During replay, `ReplaySession` serves a deep copy of the matching fixture via the SDK adapters, `@tool`, or `active_session()` instead of calling a live model or tool.
@@ -68,7 +70,7 @@ A project YAML file (`schema_version: "freezereplay.agent.v1"`, defaulting to `.
 | Artifact | Schema version | Default path |
 | --- | --- | --- |
 | Run / recording | `freezereplay.run.v1` | `runs/live.json` (temporary file for `check` replays) |
-| Frozen run | `freezereplay.frozen.v1` | `frozen/<task_id>.json` |
+| Frozen run | `freezereplay.frozen.v2` (`freezereplay.frozen.v1` can still be read) | `frozen/<task_id>.json` |
 | Agent config | `freezereplay.agent.v1` | `freezereplay.agent.yaml` |
 | Policy | `freezereplay.policy.v1` | `freezereplay.yaml` |
 | Verdict | `freezereplay.verdict.v1` | stdout under `--json` |

@@ -12,7 +12,7 @@ from typing import Any
 
 import freezereplay
 from freezereplay.adapters._common import _is_async_callable, _to_plain
-from freezereplay.freeze import write_frozen_run
+from freezereplay.freeze import load_recording, write_frozen_run
 from freezereplay.record import record_run, write_run
 from freezereplay.replay import ReplaySession, active_session, use_session
 from tests.helpers import DEMO_DIR
@@ -497,7 +497,7 @@ def test_sync_anthropic_adapter_round_trip_and_drift(tmp_path: Path) -> None:
     assert len(fake.calls) == 2
     assert tool_live == 1
 
-    frozen = json.loads(frozen_path.read_text(encoding="utf-8"))
+    frozen = load_recording(frozen_path)
     root_attrs = frozen["trace"]["roots"][0]["attributes"]
     assert root_attrs["gen_ai.provider.name"] == "anthropic"
     assert root_attrs["gen_ai.system_instructions"] == "You are a support assistant."

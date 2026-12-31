@@ -30,8 +30,12 @@ USAGE = {
     "gen_ai.usage.output_tokens": "output_tokens",
 }
 # What the agent told the model outside its messages. An agent can set these on a call or on a step
-# around it. The frozen run keeps the decoded value on the span.
-SETUP_ATTRS = {"gen_ai.system_instructions", "gen_ai.tool.definitions"}
+# around it. The frozen run keeps the decoded value on the span, and its file keeps each different value once, in
+# the list named here.
+SETUP_ATTRS = {
+    "gen_ai.system_instructions": "system_instructions",
+    "gen_ai.tool.definitions": "tool_definitions",
+}
 # The other attributes that describe the path. A live run adds many more, such as request ids
 # and HTTP details, which replay cannot repeat.
 PATH_ATTRS = {

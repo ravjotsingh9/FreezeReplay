@@ -10,9 +10,13 @@ from freezereplay.path import CALL_LISTS, LLM, RESPONSE, call_kind, freeze_path,
 from freezereplay.record import DEFAULT_OUT, NOT_RECORDED, decode_attribute
 from freezereplay.record import SCHEMA_VERSION as RUN_SCHEMA
 from freezereplay.redact import Redactor, Rules, write_checked
+from freezereplay.stored_once import put_back, store_once
 from freezereplay.tokens import OPERATIONS
 
-FROZEN_SCHEMA = "freezereplay.frozen.v1"
+# In a file of the second version, each message is stored once. The first version holds full calls. That is also
+# what a frozen run looks like after it was loaded, whatever the version of its file.
+FROZEN_SCHEMA = "freezereplay.frozen.v2"
+FULL_SCHEMA = "freezereplay.frozen.v1"
 DEFAULT_FROZEN_DIR = Path("frozen")
 
 
@@ -33,6 +37,7 @@ def load_run(path: Path) -> dict[str, Any]:
 
 
 def extract_frozen_run(run: dict[str, Any]) -> dict[str, Any]:
+    """Return the frozen run of a run, with full calls. ``save_frozen_run`` writes it."""
     task = run.get("task")
     task_id = task.get("id") if isinstance(task, dict) else None
     if not task_id:
@@ -70,7 +75,7 @@ def extract_frozen_run(run: dict[str, Any]) -> dict[str, Any]:
             )
 
     frozen = {
-        "schema_version": FROZEN_SCHEMA,
+        "schema_version": FULL_SCHEMA,
         "task_id": task_id,
         "task": task,
         "final_answer": run.get("final_answer"),
@@ -105,15 +110,25 @@ def _require_calls(frozen: dict[str, Any]) -> None:
 
 
 def load_recording(path: Path) -> dict[str, Any]:
-    """Load a frozen run, or freeze a run into one without rewriting the source."""
+    """Load a frozen run with full calls, or freeze a run into one without rewriting the source."""
     payload = read_json(path)
     version = payload.get("schema_version")
     if version == RUN_SCHEMA:
         return extract_frozen_run(payload)
-    if version == FROZEN_SCHEMA:
-        _require_calls(payload)
+    if version not in (FROZEN_SCHEMA, FULL_SCHEMA):
+        raise InputError(f"{path}: expected {FROZEN_SCHEMA} or {RUN_SCHEMA}, got {version!r}")
+    _require_calls(payload)
+    if version == FULL_SCHEMA:
         return payload
-    raise InputError(f"{path}: expected {FROZEN_SCHEMA} or {RUN_SCHEMA}, got {version!r}")
+    try:
+        return put_back(payload, FULL_SCHEMA)
+    except InputError as exc:
+        raise InputError(f"{path} is broken: {exc}") from exc
+
+
+def save_frozen_run(path: Path, frozen: dict[str, Any], rules: Rules) -> Path:
+    """Write a redacted frozen run with full calls to a file that holds each message once."""
+    return write_checked(path, store_once(frozen, FROZEN_SCHEMA), rules)
 
 
 def write_frozen_run(
@@ -126,4 +141,4 @@ def write_frozen_run(
     redactor = Redactor(rules)
     frozen = extract_frozen_run(redactor.redact_run(load_run(run_path)))
     path = Path(out_path) if out_path is not None else frozen_path_for(frozen["task_id"], out_dir)
-    return write_checked(path, frozen, redactor.rules)
+    return save_frozen_run(path, frozen, redactor.rules)
