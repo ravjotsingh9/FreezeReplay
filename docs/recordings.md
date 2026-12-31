@@ -30,6 +30,15 @@ A check puts the full requests back together when it loads the file. A failed ch
 
 Recordings in the first format, `freezereplay.frozen.v1`, store every request in full. They still work. `freeze` and `check --update` write the new format.
 
+## Keeping recordings small
+
+`freezereplay.frozen.v2` shrinks a recording by storing each distinct entry once, not by compressing text. How your agent builds its requests decides how much gets reused:
+
+- **Put shared context in its own message.** Deduplication matches whole messages, not substrings. If several phases or subagents share the same evidence, documents, or summary, send that shared block as its own message (for example, `[system, shared_context, task_prompt]`) instead of concatenating it with a different prefix or suffix on each call. Otherwise every call stores a separate full copy of the shared block.
+- **Keep earlier messages unchanged across turns.** Two messages are stored once only when their JSON is identical, including field names and field order. Avoid mutating earlier messages in place or re-serializing objects with changing key order.
+- **Keep system instructions and tool definitions stable.** `system_instructions` and `tool_definitions` are each stored once as a whole. Putting per-turn values (such as a timestamp or step count) in the system prompt, or building the tool list in a different order on each call, stores a new copy for every call.
+- **Bound noisy tool outputs at the tool boundary.** FreezeReplay never truncates tool results and stores each raw result in `tool_calls` (and again in `messages` when the agent sends it to the model). If a tool returns large logs or raw dumps that your agent later trims before prompting the model, bounding the tool output itself keeps both `tool_calls` and `messages` small.
+
 ## Before you commit one
 
 1. Read the whole file. **Redaction cannot find every secret or all personal data.** Names, phone numbers, and customer data stay unless you add a rule.
