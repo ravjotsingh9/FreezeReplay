@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -14,7 +15,7 @@ import pytest
 import freezereplay
 from freezereplay.freeze import write_frozen_run
 from freezereplay.record import record_run, write_run
-from freezereplay.redact import RedactionError, Redactor, Rules, rules, write_checked
+from freezereplay.redact import RedactionError, Redactor, Rules, final_check, rules, write_checked
 from tests.helpers import TASK, Run, ScriptedLLM, ask, call
 
 PROMPT = "You look at alerts, and explain what caused them."
@@ -89,6 +90,26 @@ def test_a_check_searches_a_message_once(folder: Path, monkeypatch: pytest.Monke
     for text in (PROMPT, _result(0), _result(STEPS - 1)):
         counts = {count for (_, searched), count in searches.items() if searched == text}
         assert counts == {1}, f"{text!r} was searched {counts} times"
+
+
+def test_the_last_search_of_a_file_looks_for_a_credential_in_a_message_once(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searches: Counter[tuple[str, str]] = Counter()
+
+    class Counted:
+        def __init__(self, pattern: str) -> None:
+            self.pattern = pattern
+
+        def search(self, text: str) -> None:
+            searches[self.pattern, text] += 1
+
+    replay = folder / "replay.json"
+    assert freezereplay.check(_freeze(_agent(_live), folder), _agent(_replayed), out=replay)["verdict"] == "pass"
+    monkeypatch.setattr(final_check, "re", SimpleNamespace(compile=Counted))
+    final_check.refuse_credentials(json.loads(replay.read_text(encoding="utf-8")), Rules())
+    for text in (PROMPT, _result(0)):
+        assert {count for (_, searched), count in searches.items() if searched == text} == {1}
 
 
 def test_a_message_that_changes_after_it_was_sent_is_searched_again(folder: Path) -> None:
