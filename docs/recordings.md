@@ -106,7 +106,7 @@ A model call that raised an exception, such as a rate limit, is left out of the 
 
 Frozen recordings are plain JSON files. They have no digest or signature, so an edit to one can go unnoticed.
 
-On load, FreezeReplay checks that every entry that a call or span names exists in the file. It also validates structural consistency between the frozen `trace.roots` path tree and the recorded `llm_calls`/`tool_calls` lists (call count, order, tool names, and model names) and fails if they diverge.
+On load, FreezeReplay checks that every entry that a call or span names exists in the file. It refuses an entry that nothing uses, and a name that is written twice in one object, such as after a merge. It also validates structural consistency between the frozen `trace.roots` path tree and the recorded `llm_calls`/`tool_calls` lists (call count, order, tool names, and model names) and fails if they diverge.
 
 This load-time check does not verify that messages, tool arguments, tool results, or token counts inside the fixture are unaltered. For example, a manual edit to a token count passes. Review changes to frozen recordings in Git, as you do for source code.
 

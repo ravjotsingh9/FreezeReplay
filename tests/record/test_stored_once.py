@@ -13,8 +13,9 @@ from typing import Any
 import pytest
 
 import freezereplay
-from freezereplay.freeze import extract_frozen_run, load_recording, load_run, write_frozen_run
+from freezereplay.freeze import extract_frozen_run, load_recording, load_run, save_frozen_run, write_frozen_run
 from freezereplay.record import attr_value, record_run, write_run
+from freezereplay.redact import RedactionError, Rules, load_rules
 from tests.helpers import DEMO_FROZEN, ROOT, TASK, Run, ScriptedLLM, ask, call, gate, together
 
 OLD_FROZEN = ROOT / "tests" / "data" / "refund-1842.frozen.v1.json"
@@ -162,6 +163,35 @@ def test_a_secret_has_the_same_placeholder_in_each_place(folder: Path) -> None:
     assert freezereplay.check(frozen, _agent(edit=tell))["verdict"] == "pass"
 
 
+@pytest.mark.parametrize("name", ["system_instructions", "definitions", "tool_definitions", "messages"])
+def test_a_field_that_a_project_redacts_does_not_block_the_file(name: str, folder: Path) -> None:
+    """The last search must not take a reference for a secret."""
+    (folder / "freezereplay.yaml").write_text(f"redact_fields:\n  - {name}\n", encoding="utf-8")
+    with record_run() as exporter:
+        answer = _agent(2)(TASK)
+    live = write_run(exporter.spans, TASK, answer, folder / "live.json")
+    frozen = write_frozen_run(live, folder, load_rules())
+    kept = {"system_instructions": RULES, "definitions": TOOLS[0]["description"], "messages": PROMPT}.get(name)
+    assert kept is None or kept not in frozen.read_text(encoding="utf-8")
+    if name != "messages":  # That hides the answers of the model too, so no agent can follow them.
+        assert freezereplay.check(frozen, _agent())["verdict"] == "pass"
+    assert freezereplay.check(frozen, _agent(2), update=True)["verdict"] == "pass"
+
+
+def test_a_secret_in_what_is_stored_once_stops_the_file(folder: Path) -> None:
+    full = load_recording(_freeze(_agent(2), folder))
+    target = folder / "new.json"
+    for place in ("message", "tools"):
+        frozen = json.loads(json.dumps(full))
+        if place == "message":
+            frozen["llm_calls"][0]["input_messages"][0]["content"] += MAIL
+        else:
+            frozen["trace"]["roots"][0]["attributes"]["gen_ai.tool.definitions"][0]["password"] = "open sesame"
+        with pytest.raises(RedactionError):
+            save_frozen_run(target, frozen, Rules())
+        assert not target.exists()
+
+
 # Replay
 
 
@@ -233,6 +263,25 @@ def test_a_recording_in_the_first_format_still_works(tmp_path: Path) -> None:
         assert gate(frozen, tmp_path / f"changed_{number}", agent=agent) == 1
 
 
+def test_an_update_writes_the_new_format(folder: Path) -> None:
+    path = _freeze(_agent(2), folder)
+    path.write_text(json.dumps(load_recording(path)), encoding="utf-8")
+    assert _read(path)["schema_version"] == "freezereplay.frozen.v1"
+    assert freezereplay.check(path, _agent())["verdict"] == "pass"
+    assert freezereplay.check(path, _agent(2), update=True)["verdict"] == "pass"
+    assert _read(path)["schema_version"] == "freezereplay.frozen.v2"
+    assert freezereplay.check(path, _agent())["verdict"] == "pass"
+
+
+def test_a_number_that_is_used_twice_is_a_clear_error(folder: Path) -> None:
+    """Such as after a merge. JSON would silently use the last one."""
+    path = _freeze(_agent(2), folder)
+    path.write_text(path.read_text(encoding="utf-8").replace('"4": {', '"3": {', 1), encoding="utf-8")
+    failure = freezereplay.check(path, _agent(), task_id=TASK["id"])["first_drift"]
+    assert failure["kind"] in ("recording_error", "config_error")
+    assert "is broken: a name is written twice in one object: '3'" in failure["context"]
+
+
 def _set_reference(frozen: dict[str, Any], value: Any) -> None:
     frozen["llm_calls"][1]["input_messages"] = value
 
@@ -263,6 +312,8 @@ def _set_tools(frozen: dict[str, Any], value: Any) -> None:
         (lambda frozen: frozen.update(messages=[]), "messages in the file must be an object"),
         (lambda frozen: frozen["tool_definitions"].clear(), "points to 1, which is not in tool_definitions"),
         (partial(_set_tools, value="1-2"), "(tool_definitions) must be the number of an entry in tool_definitions"),
+        (lambda frozen: frozen["messages"].update({"7": {}}), "nothing uses the entry '7' in messages"),
+        (lambda frozen: frozen["tool_definitions"].update(x=[]), "nothing uses the entry 'x' in tool_definitions"),
         (lambda frozen: frozen.update(system_instructions="x"), "system_instructions in the file must be an object"),
     ],
 )

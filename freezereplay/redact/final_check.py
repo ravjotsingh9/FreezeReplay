@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -24,11 +24,20 @@ from freezereplay.redact.rules import (
 )
 
 
-def write_checked(path: Path, payload: dict[str, Any], rules: Rules) -> Path:
-    """Write a redacted file, after a last search for what must not be in it."""
+def write_checked(
+    path: Path,
+    payload: dict[str, Any],
+    rules: Rules,
+    layout: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> Path:
+    """Write a redacted file, after a last search for what must not be in it.
+
+    ``layout`` rearranges the payload for the file. The search comes first, because it depends on where a value is
+    and on the names around it.
+    """
     refuse_credentials(payload, rules)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(layout(payload) if layout else payload, indent=2) + "\n", encoding="utf-8")
     if rules.off:
         print(f"freezereplay: redaction rules turned off: {', '.join(rules.off)}", file=sys.stderr)
     return path

@@ -66,9 +66,11 @@ def read_yaml(text: str, loader: type) -> Any:
 
 def read_json(path: Path) -> dict[str, Any]:
     try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        payload = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_object)
     except OSError as exc:
         raise InputError(f"cannot read {path}: {exc.strerror or exc}") from exc
+    except InputError as exc:
+        raise InputError(f"{path} is broken: {exc}") from exc
     except ValueError as exc:
         raise InputError(f"{path} is not valid JSON: {exc}") from exc
     except RecursionError as exc:
@@ -83,6 +85,18 @@ def read_json(path: Path) -> dict[str, Any]:
         except RecursionError as exc:
             raise InputError(f"{path} is nested too deeply") from exc
     return payload
+
+
+def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Refuse a name that is written twice, such as after a merge. ``json`` would use the last one."""
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        names = [name for name, _ in pairs]
+        twice = next(name for name in names if names.count(name) > 1)
+        # Any other name, also a longer number, can be a value that must not be shown.
+        shown = f": {twice!r}" if twice.isdecimal() and len(twice) < 6 else ""
+        raise InputError(f"a name is written twice in one object{shown}")
+    return found
 
 
 def _check_file(payload: dict[str, Any]) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -128,7 +129,7 @@ def load_recording(path: Path) -> dict[str, Any]:
 
 def save_frozen_run(path: Path, frozen: dict[str, Any], rules: Rules) -> Path:
     """Write a redacted frozen run with full calls to a file that holds each message once."""
-    return write_checked(path, store_once(frozen, FROZEN_SCHEMA), rules)
+    return write_checked(path, frozen, rules, partial(store_once, schema_version=FROZEN_SCHEMA))
 
 
 def write_frozen_run(

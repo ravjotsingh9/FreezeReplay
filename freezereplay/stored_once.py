@@ -59,8 +59,13 @@ def store_once(frozen: dict[str, Any], schema_version: str) -> dict[str, Any]:
 
 
 def put_back(stored: dict[str, Any], schema_version: str) -> dict[str, Any]:
-    """Return the frozen run with full calls. Raises ``InputError`` for a reference that leads nowhere."""
+    """Return the frozen run with full calls.
+
+    Raises ``InputError`` for a reference that leads nowhere, and for an entry that nothing uses. A person who
+    reviews the file would read such an entry as part of the conversation.
+    """
     lists: dict[str, dict[str, Any]] = {}
+    used: set[tuple[str, str]] = set()
     for name in (MESSAGES, *SETUP_ATTRS.values()):
         lists[name] = stored.get(name) or {}
         if not isinstance(stored.get(name, {}), dict):
@@ -76,6 +81,7 @@ def put_back(stored: dict[str, Any], schema_version: str) -> dict[str, Any]:
         for number in range(first, last + 1):
             if str(number) not in lists[name]:
                 raise InputError(f"{where} points to {number}, which is not in {name}")
+            used.add((name, str(number)))
             found.append(lists[name][str(number)])
         return found
 
@@ -101,6 +107,10 @@ def put_back(stored: dict[str, Any], schema_version: str) -> dict[str, Any]:
             for root in saved_roots(stored)
         ]
         full["trace"] = {**stored["trace"], "roots": roots}
+    for name, entries in lists.items():
+        for number in entries:
+            if (name, number) not in used:
+                raise InputError(f"nothing uses the entry {number[:9]!r} in {name}")
     return full
 
 
