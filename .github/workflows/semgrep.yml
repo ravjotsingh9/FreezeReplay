@@ -1,0 +1,36 @@
+name: Semgrep
+
+# Searches the code and the workflows for security problems. Needs no account and no key.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 6 * * 1" # Every Monday, because the rules get updates.
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Semgrep
+        run: pip install --uploaded-prior-to 2026-12-30T00:00:00Z semgrep==1.190.0
+
+      - name: Scan
+        # Fails on any finding. Leaves out the manifests of the HolmesGPT example, which run only in a temporary
+        # cluster, and the tests, which Semgrep skips by default.
+        run: >
+          semgrep scan --config p/default --config p/github-actions --metrics=off --error
+          --exclude "examples/holmesgpt/incident/release-*.yaml"

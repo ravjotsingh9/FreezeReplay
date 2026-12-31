@@ -183,6 +183,8 @@ def build_response(resource: Any, default: str, module: str, name: str, data: di
     package, found, _ = type(resource).__module__.partition(".resources.")
     for sdk in (package, default) if found else (default,):  # Other SDKs, such as Groq's, have the same modules.
         try:
+            # The name comes from the class of the client, not from a recording or a request.
+            # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import
             construct = getattr(importlib.import_module(f"{sdk}.{module}"), name).construct
         except (ImportError, AttributeError):
             continue
