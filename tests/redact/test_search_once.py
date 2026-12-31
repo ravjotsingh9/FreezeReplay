@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable, Iterator
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ import pytest
 import freezereplay
 from freezereplay.freeze import write_frozen_run
 from freezereplay.record import record_run, write_run
-from freezereplay.redact import Redactor, Rules, rules
+from freezereplay.redact import RedactionError, Redactor, Rules, rules, write_checked
 from tests.helpers import TASK, Run, ScriptedLLM, ask, call
 
 PROMPT = "You look at alerts, and explain what caused them."
@@ -122,3 +123,11 @@ def test_what_was_found_in_a_text_cannot_be_edited() -> None:
     found.spans(MAIL).clear()
     assert [span.value for span in found.spans(MAIL)] == [MAIL]
     assert MAIL not in json.dumps(Redactor(found).value({"to": MAIL}))
+
+
+@pytest.mark.parametrize("secret", [MAIL, "ghp_" + "a1B2" * 9])
+def test_the_content_of_an_enum_is_searched_and_not_its_name(secret: str, tmp_path: Path) -> None:
+    member = Enum("Setting", {"FIRST": secret}, type=str).FIRST
+    assert [span.value for span in Rules().spans(member)] == [secret]
+    with pytest.raises(RedactionError):
+        write_checked(tmp_path / "file.json", {"setting": member}, Rules())
